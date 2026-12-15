@@ -253,7 +253,7 @@ describe('status flow and confirmation', () => {
   it('walks the full flow with history, including trial back to stitching', async () => {
     const { id, token } = await newOrder();
     await rows(server, `select public.respond_to_design($1, 'confirmed')`, [token]);
-    const c = await one<{ snapshot: any; response: string; created_at: string }>(admin, `select snapshot, response, created_at from public.confirmations where order_id = $1`, [id]);
+    const c = await one<{ snapshot: { garment_type: string; design_version: number; measurement: { values: { chest: number } } }; response: string; created_at: string }>(admin, `select snapshot, response, created_at from public.confirmations where order_id = $1`, [id]);
     expect(c.response).toBe('confirmed');
     expect(c.snapshot.garment_type).toBe('blouse');
     expect(c.snapshot.design_version).toBe(1);

@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/* Design tokens from docs/blueprint.md */
+:root {
+  --wine: #7a1f45;
+  --cream: #fff8f1;
+  --gold: #c9952b;
+  --ink: #24181d;
+  --radius: 12px;
+  --motion-fast: 150ms;
+  --motion-slow: 300ms;
+}
+
+@theme inline {
+  --color-wine: var(--wine);
+  --color-cream: var(--cream);
+  --color-gold: var(--gold);
+  --color-ink: var(--ink);
+  --color-background: var(--cream);
+  --color-foreground: var(--ink);
+  --radius-card: var(--radius);
+  --font-heading: var(--font-fraunces), serif;
+  --font-sans: var(--font-noto-sans), var(--font-noto-devanagari), var(--font-noto-gujarati), system-ui, sans-serif;
+}
+
+body {
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+h1, h2, h3 {
+  font-family: var(--font-heading);
+}
+
+/* Large touch targets on interactive elements */
+button, a[role="button"], [role="tab"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
