@@ -331,8 +331,8 @@ describe('create_boutique', () => {
   it('requires a signed-in user, a valid slug and one boutique per user', async () => {
     await expect(rows({ role: 'authenticated' }, `select public.create_boutique('Nope', 'nope-shop')`)).rejects.toThrow(/Not signed in/);
     await expect(rows({ role: 'authenticated', uid: U.nobody }, `select public.create_boutique('Bad', 'A')`)).rejects.toThrow(/check constraint/);
-    await expect(rows(owner, `select public.create_boutique('Again', 'again-shop')`)).rejects.toThrow(/duplicate key|unique/);
-    await expect(rows({ role: 'authenticated', uid: U.nobody }, `select public.create_boutique('Dup', 'shop-a')`)).rejects.toThrow(/duplicate key|unique/);
+    await expect(rows(owner, `select public.create_boutique('Again', 'again-shop')`)).rejects.toThrow(/members_user_id_key/);
+    await expect(rows({ role: 'authenticated', uid: U.nobody }, `select public.create_boutique('Dup', 'shop-a')`)).rejects.toThrow(/boutiques_slug_key/);
   });
 });
 

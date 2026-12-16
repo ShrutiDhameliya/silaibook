@@ -1,0 +1,61 @@
+"use client";
+
+import { useActionState, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { SLUG_ENGLISH_HINT, slugify } from "@/lib/validation/boutique";
+import { createBoutique, type OnboardingState } from "./actions";
+
+const input =
+  "mt-1 block h-11 w-full rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive";
+
+export function OnboardingForm() {
+  const [state, action, pending] = useActionState<OnboardingState, FormData>(createBoutique, {});
+  const [name, setName] = useState(state.values?.name ?? "");
+  const [slug, setSlug] = useState(state.values?.slug ?? "");
+  const [slugEdited, setSlugEdited] = useState(false);
+  // Name typed (e.g. in Gujarati or Hindi) but no link could be made from it.
+  const needsEnglishSlug = name.trim() !== "" && slug.trim() === "";
+
+  return (
+    <form action={action} className="mt-6 space-y-4" noValidate>
+      {state.error && (
+        <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{state.error}</p>
+      )}
+      <div>
+        <label htmlFor="name" className="text-sm font-medium">Shop name</label>
+        <input
+          id="name" name="name" required maxLength={120} autoComplete="organization" className={input}
+          value={name}
+          onChange={(e) => { setName(e.target.value); if (!slugEdited) setSlug(slugify(e.target.value)); }}
+          aria-invalid={!!state.fieldErrors?.name}
+          aria-describedby={state.fieldErrors?.name ? "name-error" : undefined}
+        />
+        {state.fieldErrors?.name && <p id="name-error" className="mt-1 text-sm text-destructive">{state.fieldErrors.name}</p>}
+      </div>
+      <div>
+        <label htmlFor="slug" className="text-sm font-medium">Booking link</label>
+        <div className="mt-1 flex items-center gap-1 text-sm text-muted-foreground">
+          <span>/b/</span>
+          <input
+            id="slug" name="slug" required maxLength={40} autoCapitalize="none" spellCheck={false}
+            className={input + " mt-0"}
+            value={slug}
+            onChange={(e) => { setSlug(e.target.value.toLowerCase()); setSlugEdited(true); }}
+            aria-invalid={!!state.fieldErrors?.slug}
+            aria-describedby={state.fieldErrors?.slug ? "slug-error" : "slug-hint"}
+          />
+        </div>
+        {state.fieldErrors?.slug ? (
+          <p id="slug-error" className="mt-1 text-sm text-destructive">{state.fieldErrors.slug}</p>
+        ) : (
+          <p id="slug-hint" aria-live="polite" className="mt-1 text-sm text-muted-foreground">
+            {needsEnglishSlug ? SLUG_ENGLISH_HINT : "Customers use this link to book appointments."}
+          </p>
+        )}
+      </div>
+      <Button type="submit" size="lg" className="w-full" disabled={pending} aria-busy={pending}>
+        {pending ? "Creating…" : "Create shop"}
+      </Button>
+    </form>
+  );
+}
