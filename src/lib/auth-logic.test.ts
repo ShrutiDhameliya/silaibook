@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { safeNext } from "./safe-next";
-import { SLUG_ENGLISH_HINT, createBoutiqueSchema, slugify } from "./validation/boutique";
-import { navFor } from "../app/app/nav";
+import { SLUG_ENGLISH_HINT, createBoutiqueSchema, needsEnglishSlugHint, slugify } from "./validation/boutique";
+import { navFor } from "../app/[locale]/app/nav";
+import en from "../../messages/en.json";
 
 describe("safeNext (open redirect guard)", () => {
   it("keeps same-site paths", () => {
@@ -38,6 +39,15 @@ describe("createBoutiqueSchema", () => {
     const r = createBoutiqueSchema.safeParse({ name: "Shop", slug: "ab" });
     expect(r.success ? [] : r.error.issues.map((i) => i.message)).not.toContain(SLUG_ENGLISH_HINT);
   });
+  it("the hint key resolves to the exact English text", () => {
+    expect(en.Validation[SLUG_ENGLISH_HINT]).toBe("Type your link in English letters, for example rani-boutique.");
+  });
+  it("every schema message is a Validation key", () => {
+    const r = createBoutiqueSchema.safeParse({ name: "", slug: "a" });
+    const msgs = r.success ? [] : r.error.issues.map((i) => i.message);
+    expect(msgs.length).toBeGreaterThan(0);
+    for (const m of msgs) expect(Object.keys(en.Validation)).toContain(m);
+  });
   it("slugify produces a valid slug", () => {
     const s = slugify("Rani's Boutique & Tailors, Surat!");
     expect(s).toBe("rani-s-boutique-tailors-surat");
@@ -45,11 +55,33 @@ describe("createBoutiqueSchema", () => {
   });
 });
 
+describe("needsEnglishSlugHint (onboarding hint rule)", () => {
+  it.each([
+    ["રાની બુટિક", "", true],
+    ["रानी बुटीक", "", true],
+    ["123", "123", false], // digits make a valid link, so no hint
+    ["12", "12", true], // no a-z and the link is too short
+    ["રાની 2", "2", true],
+    ["રાની બુટિક", "rani-boutique", false], // a valid English link was typed
+  ])("name %j, link %j -> %s", (name, slug, expected) => {
+    expect(needsEnglishSlugHint(name, slug)).toBe(expected);
+  });
+  it.each([
+    ["", ""],
+    ["   ", ""],
+    ["Rani Boutique", ""],
+    ["Café", ""], // é counts as a letter after NFKD
+    ["રાની Boutique", ""],
+  ])("no hint for name %j", (name, slug) => {
+    expect(needsEnglishSlugHint(name, slug)).toBe(false);
+  });
+});
+
 describe("navFor (role-aware nav)", () => {
   it("hides owner-only items from staff", () => {
-    const staff = navFor("staff").map((i) => i.label);
-    expect(staff).not.toContain("Reports");
-    expect(staff).not.toContain("Settings");
-    expect(navFor("owner").map((i) => i.label)).toEqual(expect.arrayContaining(["Reports", "Settings"]));
+    const staff = navFor("staff").map((i) => i.key);
+    expect(staff).not.toContain("reports");
+    expect(staff).not.toContain("settings");
+    expect(navFor("owner").map((i) => i.key)).toEqual(expect.arrayContaining(["reports", "settings"]));
   });
 });
