@@ -1,22 +1,27 @@
 import type { Metadata } from "next";
 import { io } from "next/cache";
+import { getTranslations } from "next-intl/server";
 import { requireMembership } from "@/lib/auth";
 
-export const metadata: Metadata = { title: "Today" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("Today");
+  return { title: t("title") };
+}
 
 // Phase 1 placeholder. The real dashboard is Phase 6.
 export default async function TodayPage() {
   await io(); // session read follows; keep it out of every prerender
   const m = await requireMembership();
+  const t = await getTranslations("Today");
   const cards = [
-    { title: "Today's deliveries", empty: "No deliveries due today." },
-    { title: "Trials", empty: "No trials today." },
-    { title: "Bookings", empty: "No bookings today." },
-    ...(m.role === "owner" ? [{ title: "Pending money", empty: "No pending payments." }] : []),
+    { title: t("deliveries"), empty: t("deliveriesEmpty") },
+    { title: t("trials"), empty: t("trialsEmpty") },
+    { title: t("bookings"), empty: t("bookingsEmpty") },
+    ...(m.role === "owner" ? [{ title: t("money"), empty: t("moneyEmpty") }] : []),
   ];
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl">Today</h1>
+      <h1 className="text-2xl">{t("title")}</h1>
       <div className="grid gap-3 sm:grid-cols-2">
         {cards.map((c) => (
           <section key={c.title} className="rounded-xl border bg-card p-4">

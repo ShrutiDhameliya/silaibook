@@ -1,0 +1,75 @@
+{
+  "Common": {
+    "language": "Language",
+    "loading": "Loading",
+    "tryAgain": "Try again",
+    "somethingWrong": "Something went wrong"
+  },
+  "Home": {
+    "tagline": "Orders, measurements and bookings for tailors and boutiques.",
+    "signIn": "Sign in"
+  },
+  "Login": {
+    "title": "Sign in",
+    "intro": "Sign in to manage orders, measurements and bookings.",
+    "google": "Continue with Google",
+    "opening": "Opening Google…",
+    "errors": {
+      "callback": "Sign-in did not finish. Please try again.",
+      "start": "Could not start Google sign-in. Please try again."
+    }
+  },
+  "Onboarding": {
+    "title": "Set up your shop",
+    "intro": "You can change these later in settings.",
+    "name": "Shop name",
+    "slug": "Booking link",
+    "slugHint": "Customers use this link to book appointments.",
+    "submit": "Create shop",
+    "submitting": "Creating…",
+    "signedInAs": "Signed in as {email}.",
+    "signedInFallback": "Signed in with Google.",
+    "signOut": "Sign out",
+    "loadError": "We could not load your account. Please try again.",
+    "errors": {
+      "invalid": "Please check the shop name and link.",
+      "generic": "Could not create your shop. Please try again."
+    }
+  },
+  "Validation": {
+    "nameRequired": "Enter your shop name.",
+    "nameTooLong": "Use 120 characters or fewer.",
+    "slugEnglish": "Type your link in English letters, for example rani-boutique.",
+    "slugFormat": "Use 3 to 40 lowercase letters, numbers or hyphens. Start and end with a letter or number.",
+    "slugTaken": "This link is taken. Try another."
+  },
+  "App": {
+    "navLabel": "Main",
+    "nav": {
+      "today": "Today",
+      "orders": "Orders",
+      "customers": "Customers",
+      "calendar": "Calendar",
+      "appointments": "Appointments",
+      "reports": "Reports",
+      "settings": "Settings"
+    },
+    "role": {
+      "owner": "Owner",
+      "staff": "Staff"
+    },
+    "signOut": "Sign out",
+    "loadError": "We could not load this page. Check your connection and try again."
+  },
+  "Today": {
+    "title": "Today",
+    "deliveries": "Today's deliveries",
+    "deliveriesEmpty": "No deliveries due today.",
+    "trials": "Trials",
+    "trialsEmpty": "No trials today.",
+    "bookings": "Bookings",
+    "bookingsEmpty": "No bookings today.",
+    "money": "Pending money",
+    "moneyEmpty": "No pending payments."
+  }
+}

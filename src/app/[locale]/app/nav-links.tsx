@@ -1,13 +1,15 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useTranslations } from "next-intl";
+import { Link, usePathname } from "@/i18n/navigation";
 import { cn } from "@/lib/utils";
+import type { NavKey } from "./nav";
 
-export function NavLinks({ items }: { items: { href: string; label: string }[] }) {
+export function NavLinks({ items }: { items: { href: string; key: NavKey }[] }) {
+  const t = useTranslations("App");
   const pathname = usePathname();
   return (
-    <nav aria-label="Main" className="flex gap-1 overflow-x-auto">
+    <nav aria-label={t("navLabel")} className="flex gap-1 overflow-x-auto">
       {items.map((i) => {
         const active = i.href === "/app" ? pathname === "/app" : pathname.startsWith(i.href);
         return (
@@ -20,7 +22,7 @@ export function NavLinks({ items }: { items: { href: string; label: string }[] }
               active ? "bg-primary text-primary-foreground" : "hover:bg-muted",
             )}
           >
-            {i.label}
+            {t(`nav.${i.key}`)}
           </Link>
         );
       })}

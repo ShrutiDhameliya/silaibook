@@ -53,6 +53,19 @@ Private buckets `order-media` and `booking-photos`. Path: `{boutique_id}/{order_
 - `cacheComponents` and `partialPrefetching` are on (written by `create-next-app` 16.5.1 into `next.config.ts`). Session reads sit inside `<Suspense>`, so `/app` and `/onboarding` prerender only a skeleton shell; user data streams per request. A `redirect()` inside the streamed part arrives with status 200 and is followed on the client. The proxy's sign-in redirect is a real 307.
 - **Session reads start with `await io()`** (from `next/cache`). `getClaims()` and every Supabase `.from()`/`.rpc()` compare token expiry with the current time. With Partial Prefetching, `cookies()` can resolve during a runtime prerender, so that time read raised `blocking-prerender-current-time` on `/app`. `io()` keeps the rest out of every prerender (docs: `messages/blocking-prerender-current-time.md`, `functions/io.md`). Never use `"use cache"` on code that reads the session. `instant = false` does not fix this error (same doc).
 
+## Phase 2 decisions (approved)
+- **Customer delete:** owner only, and only for customers with no orders (the `orders` foreign key already blocks the rest). Deleting removes the phone and measurements. Erasure of customers with orders stays a Phase 6 function. This narrows decision 11.
+- **Measurements:** owner only in Phase 2 (keeps the assumption above).
+- **Garments (inches, 0.25 steps, 1 to 80, at least one field):** blouse, kurti, salwar or pant, lehenga or chaniya, gown, men's shirt, men's pant, other (up to 15 label/value pairs). Field lists as approved in the Phase 2 plan.
+
+## Languages (Phase 2, step A)
+- next-intl 4.17.3 with `localePrefix: "never"`. All pages live under `src/app/[locale]/`; the proxy rewrites `/app` to `/<locale>/app`, so blueprint URLs never show a locale. `/auth/callback` stays outside `[locale]`.
+- Locale order: saved `NEXT_LOCALE` cookie (1 year), then `Accept-Language`, then English. A URL with a prefix (`/gu/app`) only switches language: next-intl saves the cookie and redirects to `/app`. The language switcher uses this.
+- The locale is read with `next/root-params`, so each page prerenders once per locale (`generateStaticParams` in the root layout lists all three).
+- `next/root-params` is not available in Server Actions or Route Handlers. Actions and Zod schemas return **message keys** (e.g. `slugTaken`, `Validation.*`), and components translate them. Never translate in an action.
+- `timeZone` is fixed to `Asia/Kolkata`. Do not use `useNow` or relative time on the server: it reads the clock during prerender.
+- **Proxy order:** the Supabase refresh runs before next-intl builds its response, on session paths only. next-intl copies the request headers into its rewrite, so refreshed cookies must already be on the request, or Server Components would refresh again with a used refresh token. The refreshed cookies and the `@supabase/ssr` cache headers are then applied to next-intl's response and to every redirect (`applySession`). Covered by `src/proxy.test.ts`.
+- **Deploy rule:** the same URL renders different languages, and Next sends `Cache-Control: s-maxage=31536000` for static pages without `Vary: Cookie`. Next overrides a `Vary` set in the proxy or in `next.config.ts` (tried, removed). Vercel and `next start` cache by the rewritten path (`/gu/login`), which is correct. Any other CDN in front must key on `NEXT_LOCALE` or bypass HTML. Phase 7 deploy guide.
 ## Local testing
 Docker and the Supabase CLI were not usable in the first build sandbox. SQL tests use PGlite through Vitest, with a stub of Supabase's `auth`, roles and `storage` schemas (`supabase/tests/setup.sql`). Run `npm test`.
 
@@ -77,3 +90,60 @@ Docker and the Supabase CLI were not usable in the first build sandbox. SQL test
 - Storage API, the real `storage` schema and policies, signed URLs.
 - Realtime, extensions that Supabase preinstalls, and the Postgres major version: PGlite runs 19.0, a Supabase project usually runs an older major. Apply the migrations there once.
 - Partial Prerendering with a signed-in user: the streamed `/app` content must never be served to another user from a shared cache.
+## Translations: needs native review
+Every Hindi and Gujarati string below was written by the AI assistant and **needs native review** before launch, especially tailoring terms. Regenerate this list when messages change.
+
+| Key | English | Hindi (needs native review) | Gujarati (needs native review) |
+| --- | --- | --- | --- |
+| `Common.language` | Language | भाषा | ભાષા |
+| `Common.loading` | Loading | लोड हो रहा है | લોડ થઈ રહ્યું છે |
+| `Common.tryAgain` | Try again | फिर से कोशिश करें | ફરી પ્રયાસ કરો |
+| `Common.somethingWrong` | Something went wrong | कुछ गड़बड़ हो गई | કંઈક ખોટું થયું |
+| `Home.tagline` | Orders, measurements and bookings for tailors and boutiques. | दर्ज़ियों और बुटीक के लिए ऑर्डर, नाप और बुकिंग। | દરજી અને બુટિક માટે ઓર્ડર, માપ અને બુકિંગ. |
+| `Home.signIn` | Sign in | साइन इन करें | સાઇન ઇન કરો |
+| `Login.title` | Sign in | साइन इन करें | સાઇન ઇન કરો |
+| `Login.intro` | Sign in to manage orders, measurements and bookings. | ऑर्डर, नाप और बुकिंग संभालने के लिए साइन इन करें। | ઓર્ડર, માપ અને બુકિંગ સંભાળવા માટે સાઇન ઇન કરો. |
+| `Login.google` | Continue with Google | Google से जारी रखें | Google થી આગળ વધો |
+| `Login.opening` | Opening Google… | Google खुल रहा है… | Google ખુલી રહ્યું છે… |
+| `Login.errors.callback` | Sign-in did not finish. Please try again. | साइन इन पूरा नहीं हुआ। कृपया फिर से कोशिश करें। | સાઇન ઇન પૂરું ન થયું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Login.errors.start` | Could not start Google sign-in. Please try again. | Google साइन इन शुरू नहीं हो सका। कृपया फिर से कोशिश करें। | Google સાઇન ઇન શરૂ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Onboarding.title` | Set up your shop | अपनी दुकान सेट करें | તમારી દુકાન સેટ કરો |
+| `Onboarding.intro` | You can change these later in settings. | आप इन्हें बाद में सेटिंग्स में बदल सकते हैं। | તમે આ પછીથી સેટિંગ્સમાં બદલી શકો છો. |
+| `Onboarding.name` | Shop name | दुकान का नाम | દુકાનનું નામ |
+| `Onboarding.slug` | Booking link | बुकिंग लिंक | બુકિંગ લિંક |
+| `Onboarding.slugHint` | Customers use this link to book appointments. | ग्राहक इस लिंक से अपॉइंटमेंट बुक करते हैं। | ગ્રાહકો આ લિંકથી એપોઇન્ટમેન્ટ બુક કરે છે. |
+| `Onboarding.submit` | Create shop | दुकान बनाएँ | દુકાન બનાવો |
+| `Onboarding.submitting` | Creating… | बन रही है… | બની રહી છે… |
+| `Onboarding.signedInAs` | Signed in as {email}. | {email} से साइन इन किया है। | {email} થી સાઇન ઇન કર્યું છે. |
+| `Onboarding.signedInFallback` | Signed in with Google. | Google से साइन इन किया है। | Google થી સાઇન ઇન કર્યું છે. |
+| `Onboarding.signOut` | Sign out | साइन आउट | સાઇન આઉટ |
+| `Onboarding.loadError` | We could not load your account. Please try again. | आपका खाता लोड नहीं हो सका। कृपया फिर से कोशिश करें। | તમારું ખાતું લોડ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Onboarding.errors.invalid` | Please check the shop name and link. | कृपया दुकान का नाम और लिंक जाँचें। | કૃપા કરીને દુકાનનું નામ અને લિંક તપાસો. |
+| `Onboarding.errors.generic` | Could not create your shop. Please try again. | आपकी दुकान नहीं बन सकी। कृपया फिर से कोशिश करें। | તમારી દુકાન બની ન શકી. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Validation.nameRequired` | Enter your shop name. | अपनी दुकान का नाम लिखें। | તમારી દુકાનનું નામ લખો. |
+| `Validation.nameTooLong` | Use 120 characters or fewer. | ज़्यादा से ज़्यादा 120 अक्षर लिखें। | વધુમાં વધુ 120 અક્ષર લખો. |
+| `Validation.slugEnglish` | Type your link in English letters, for example rani-boutique. | अपना लिंक अंग्रेज़ी अक्षरों में लिखें, जैसे rani-boutique. | તમારી લિંક અંગ્રેજી અક્ષરોમાં લખો, જેમ કે rani-boutique. |
+| `Validation.slugFormat` | Use 3 to 40 lowercase letters, numbers or hyphens. Start and end with a letter or number. | 3 से 40 छोटे अंग्रेज़ी अक्षर, अंक या हाइफ़न (-) लिखें। शुरुआत और अंत अक्षर या अंक से करें। | 3 થી 40 નાના અંગ્રેજી અક્ષર, અંક અથવા હાઇફન (-) લખો. શરૂઆત અને અંત અક્ષર અથવા અંકથી કરો. |
+| `Validation.slugTaken` | This link is taken. Try another. | यह लिंक पहले से लिया हुआ है। कोई दूसरा आज़माएँ। | આ લિંક પહેલેથી લેવાયેલી છે. બીજી અજમાવો. |
+| `App.navLabel` | Main | मुख्य | મુખ્ય |
+| `App.nav.today` | Today | आज | આજે |
+| `App.nav.orders` | Orders | ऑर्डर | ઓર્ડર |
+| `App.nav.customers` | Customers | ग्राहक | ગ્રાહકો |
+| `App.nav.calendar` | Calendar | कैलेंडर | કેલેન્ડર |
+| `App.nav.appointments` | Appointments | अपॉइंटमेंट | એપોઇન્ટમેન્ટ |
+| `App.nav.reports` | Reports | रिपोर्ट | રિપોર્ટ |
+| `App.nav.settings` | Settings | सेटिंग्स | સેટિંગ્સ |
+| `App.role.owner` | Owner | मालिक | માલિક |
+| `App.role.staff` | Staff | स्टाफ़ | સ્ટાફ |
+| `App.signOut` | Sign out | साइन आउट | સાઇન આઉટ |
+| `App.loadError` | We could not load this page. Check your connection and try again. | यह पेज लोड नहीं हो सका। अपना इंटरनेट जाँचें और फिर से कोशिश करें। | આ પેજ લોડ ન થઈ શક્યું. તમારું ઇન્ટરનેટ તપાસો અને ફરી પ્રયાસ કરો. |
+| `Today.title` | Today | आज | આજે |
+| `Today.deliveries` | Today's deliveries | आज की डिलीवरी | આજની ડિલિવરી |
+| `Today.deliveriesEmpty` | No deliveries due today. | आज कोई डिलीवरी नहीं है। | આજે કોઈ ડિલિવરી નથી. |
+| `Today.trials` | Trials | ट्रायल | ટ્રાયલ |
+| `Today.trialsEmpty` | No trials today. | आज कोई ट्रायल नहीं है। | આજે કોઈ ટ્રાયલ નથી. |
+| `Today.bookings` | Bookings | बुकिंग | બુકિંગ |
+| `Today.bookingsEmpty` | No bookings today. | आज कोई बुकिंग नहीं है। | આજે કોઈ બુકિંગ નથી. |
+| `Today.money` | Pending money | बाकी पैसे | બાકી પૈસા |
+| `Today.moneyEmpty` | No pending payments. | कोई भुगतान बाकी नहीं है। | કોઈ ચુકવણી બાકી નથી. |
+| `LOCALE_LABELS` (src/i18n/routing.ts) | English | ?????? | ??????? |
