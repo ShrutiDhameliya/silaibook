@@ -112,6 +112,18 @@ describe("/auth/* stays outside the locale rewrite", () => {
   });
 });
 
+describe("customer links /o/*", () => {
+  it.each(["/o/" + "a".repeat(64), "/o/" + "a".repeat(64) + "/media/0", "/gu/o/" + "a".repeat(64)])("%s: noindex, no-store, no-referrer; no session", async (path) => {
+    fake.refresh = true;
+    const r = await proxy(req(path, { cookie: "sb-test-auth-token=OLD" }));
+    expect(fake.calls).toBe(0);
+    expect(r.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(r.headers.get("cache-control")).toContain("no-store");
+    expect(setCookies(r).some((c) => c.startsWith("sb-"))).toBe(false);
+  });
+});
+
 describe("locale order: cookie, then browser, then English", () => {
   it("saved cookie wins over the browser language", async () => {
     const r = await proxy(req("/", { cookie: "NEXT_LOCALE=gu", "accept-language": "hi-IN,hi;q=0.9" }));

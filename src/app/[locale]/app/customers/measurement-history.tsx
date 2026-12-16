@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 // One measurement's values. Values that differ from the previous (older)
 // record are highlighted in wine and announced as "changed".
-async function Values({ garment, m, previous }: { garment: Garment; m: MeasurementView; previous?: MeasurementView }) {
+export async function Values({ garment, m, previous }: { garment: Garment; m: MeasurementView; previous?: MeasurementView }) {
   const mt = await getTranslations("Measurements");
   const f = await getTranslations("Fields");
   const changed = changedFields(m.values, previous?.values);

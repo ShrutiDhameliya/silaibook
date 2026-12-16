@@ -8,9 +8,14 @@ const OWNER_ONLY = [
   "customer.delete",
   "customer.viewPhone",
   "measurement.create",
+  "order.create",
+  "order.edit",
+  "order.viewAmounts",
+  "order.share",
+  "shop.editLocale",
 ] as const;
 
-export type Permission = (typeof OWNER_ONLY)[number] | "customer.view" | "measurement.view";
+export type Permission = (typeof OWNER_ONLY)[number] | "customer.view" | "measurement.view" | "order.view";
 
 export function can(role: Role, permission: Permission): boolean {
   if (role === "owner") return true;

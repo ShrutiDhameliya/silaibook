@@ -24,8 +24,23 @@ function isProtected(pathname: string) {
   return pathname === "/app" || pathname.startsWith("/app/") || pathname === "/onboarding";
 }
 
+// Customer links (/o/<token>): never indexed, never cached, and the token in
+// the URL is never sent to other sites in a Referer header.
+const LINK_HEADERS: Record<string, string> = {
+  "x-robots-tag": "noindex, nofollow",
+  "referrer-policy": "no-referrer",
+  "cache-control": "private, no-store, max-age=0",
+};
+const isCustomerLink = (pathname: string) => /^\/(?:(?:en|hi|gu)\/)?o\//.test(pathname);
+
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+
+  if (isCustomerLink(pathname)) {
+    const response = intl(request);
+    for (const [k, v] of Object.entries(LINK_HEADERS)) response.headers.set(k, v);
+    return response;
+  }
 
   // A URL with a locale prefix (e.g. /gu/app) only switches language:
   // next-intl saves the cookie and redirects to /app. No session work here;

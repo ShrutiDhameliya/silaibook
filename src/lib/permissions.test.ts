@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { can, type Permission } from "./permissions";
 
-const ownerOnly: Permission[] = ["customer.create", "customer.edit", "customer.delete", "customer.viewPhone", "measurement.create"];
-const everyone: Permission[] = ["customer.view", "measurement.view"];
+const ownerOnly: Permission[] = [
+  "customer.create",
+  "customer.edit",
+  "customer.delete",
+  "customer.viewPhone",
+  "measurement.create",
+  "order.create",
+  "order.edit",
+  "order.viewAmounts",
+  "order.share",
+  "shop.editLocale",
+];
+const everyone: Permission[] = ["customer.view", "measurement.view", "order.view"];
 
 describe("role rules", () => {
   it.each(ownerOnly)("owner may %s, staff may not", (p) => {
