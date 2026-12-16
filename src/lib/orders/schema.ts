@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GARMENTS } from "@/lib/measurements/garments";
+import { parseRupees } from "@/lib/money";
 import type { ValidationKey } from "@/lib/validation/boutique";
 import { PAYMENT_METHODS } from "./status";
 import { MAX_PHOTOS, PATH_RE, UUID_RE } from "./upload-rules";
@@ -7,38 +8,36 @@ import { MAX_PHOTOS, PATH_RE, UUID_RE } from "./upload-rules";
 const key = <K extends ValidationKey>(k: K) => k;
 const uuid = z.string().regex(UUID_RE, key("invalidReference"));
 
-// Money as typed: "1500", "1,500", "₹ 1500.50". Up to 9,999,999.99.
-export function parseMoney(input: string): number | null {
-  const t = input.replace(/[₹,\s]/g, "");
-  if (t === "") return null;
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(t)) return NaN;
-  return Number(t);
-}
-
+// Money fields produce integer paise (src/lib/money.ts). Never floats.
 const totalField = z.string().transform((s, ctx) => {
-  const n = parseMoney(s);
-  if (n === null) {
+  const p = parseRupees(s);
+  if (p === null) {
     ctx.addIssue({ code: "custom", message: key("totalRequired") });
     return z.NEVER;
   }
-  if (Number.isNaN(n)) {
+  if (Number.isNaN(p)) {
     ctx.addIssue({ code: "custom", message: key("moneyInvalid") });
     return z.NEVER;
   }
-  return n;
+  return p;
 });
 
 const advanceField = z.string().transform((s, ctx) => {
-  const n = parseMoney(s);
-  if (n === null) return 0;
-  if (Number.isNaN(n)) {
+  const p = parseRupees(s);
+  if (p === null) return 0;
+  if (Number.isNaN(p)) {
     ctx.addIssue({ code: "custom", message: key("moneyInvalid") });
     return z.NEVER;
   }
-  return n;
+  return p;
 });
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, key("dueDateRequired"));
+const optionalDate = z
+  .string()
+  .transform((s) => s.trim())
+  .pipe(z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, key("dateInvalid"))]))
+  .transform((s) => (s === "" ? null : s));
 const designNotes = z
   .string()
   .transform((s) => s.normalize("NFC").trim())
@@ -50,7 +49,7 @@ export const mediaItemSchema = z.object({
 });
 
 // The full order as the wizard submits it. `today` is YYYY-MM-DD in India,
-// computed by the server at request time.
+// computed by the server at request time. total and advance are paise.
 export function createOrderSchema(today: string) {
   return z
     .object({
@@ -60,6 +59,8 @@ export function createOrderSchema(today: string) {
       measurementId: uuid.nullable(),
       notes: designNotes,
       dueDate: isoDate,
+      // prefault (not default): the "" is parsed, so a missing trial date becomes null.
+      trialDate: optionalDate.prefault(""),
       total: totalField,
       advance: advanceField,
       method: z.enum(PAYMENT_METHODS).nullable(),
@@ -67,6 +68,8 @@ export function createOrderSchema(today: string) {
     })
     .superRefine((v, ctx) => {
       if (v.dueDate < today) ctx.addIssue({ code: "custom", path: ["dueDate"], message: key("dueDatePast") });
+      if (v.trialDate && v.trialDate < today) ctx.addIssue({ code: "custom", path: ["trialDate"], message: key("trialDatePast") });
+      if (v.trialDate && v.trialDate > v.dueDate) ctx.addIssue({ code: "custom", path: ["trialDate"], message: key("trialAfterDue") });
       if (v.advance > v.total) ctx.addIssue({ code: "custom", path: ["advance"], message: key("advanceTooHigh") });
       if (v.advance > 0 && !v.method) ctx.addIssue({ code: "custom", path: ["method"], message: key("methodRequired") });
       const photos = v.media.filter((m) => m.type !== "voice").length;
@@ -80,21 +83,25 @@ export function createOrderSchema(today: string) {
 }
 export type CreateOrderInput = z.output<ReturnType<typeof createOrderSchema>>;
 
-// Editing design fields, due date and total. A past due date is allowed only if
-// it is unchanged (late orders stay editable); the database checks the same.
-export function updateOrderSchema(today: string, currentDueDate: string) {
+// Editing design fields, dates and total (paise). A past due or trial date is
+// allowed only if unchanged (late orders stay editable); the database checks
+// the due date the same way.
+export function updateOrderSchema(today: string, current: { dueDate: string; trialDate: string | null }) {
   return z
     .object({
       garment: z.enum(GARMENTS, { error: key("garmentInvalid") }),
       measurementId: uuid.nullable(),
       notes: designNotes,
       dueDate: isoDate,
+      trialDate: optionalDate,
       total: totalField,
     })
     .superRefine((v, ctx) => {
-      if (v.dueDate !== currentDueDate && v.dueDate < today) {
-        ctx.addIssue({ code: "custom", path: ["dueDate"], message: key("dueDatePast") });
+      if (v.dueDate !== current.dueDate && v.dueDate < today) ctx.addIssue({ code: "custom", path: ["dueDate"], message: key("dueDatePast") });
+      if (v.trialDate && v.trialDate !== current.trialDate && v.trialDate < today) {
+        ctx.addIssue({ code: "custom", path: ["trialDate"], message: key("trialDatePast") });
       }
+      if (v.trialDate && v.trialDate > v.dueDate) ctx.addIssue({ code: "custom", path: ["trialDate"], message: key("trialAfterDue") });
     });
 }
 

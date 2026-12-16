@@ -90,6 +90,20 @@ Private buckets `order-media` and `booking-photos`. Path: `{boutique_id}/{order_
 - WhatsApp: `wa.me/<digits>?text=...`, message built on the server in `boutiques.locale`; without a phone the owner picks the contact.
 - Server Actions for customers (`src/lib/order-link/actions.ts`) are the only actions without a session; every other action re-checks session and role with `can()`.
 
+## Status, payments, UPI, calendar (Phase 4)
+- Approved: timeline shows Owner / Staff / Customer / Design changed (names come with Phase 6 invites); per-shop order numbers (#1, #2, ...); optional `orders.trial_date`; the ready message gives balance, UPI ID as text and the order link (WhatsApp does not make `upi://` tappable); `/app/settings` holds UPI ID, daily capacity and message language for now; `qrcode` 1.5.4 (MIT) renders the QR as SVG on the server; overpay needs an explicit tick and the database checks it; "Delivered" with a balance due warns the owner only, and the owner's order page marks "Delivered, balance due".
+- Migration `0010_status_payments.sql`. It REPLACES: the `upi_id` check of 0002 (`{2,256}` is over Postgres' regex repeat limit of 255, so saving any UPI ID failed; now `{2,255}`), the delete grant and policy on `payments` of 0006 (revoked/dropped), and `public.update_order` of 0009 (voided payments no longer count).
+- **Order numbers**: `orders.number`, unique per shop (`orders_boutique_number_key`), assigned by `app.orders_assign_number()` (SECURITY DEFINER, `search_path=''`), which increments `boutiques.order_seq` under the boutique row lock. Clients cannot write `number` or `order_seq`. Existing orders were backfilled by creation time.
+- **Status**: only `update_order_status()`; the trigger is the rule. The app's button table (`src/lib/orders/transitions.ts`) is compared pair by pair with `app.valid_transition` in a SQL test. "confirmed" is never a button. Cutting is disabled until the current version is confirmed, and the UI says why.
+- **Timeline**: `order_timeline(order)` (invoker). Actor = owner / staff (from `members`), customer (`changed_by` null), or `design_changed` for every `created` that follows `confirmed`, whoever made it.
+- **Money**: integer paise in the app (`src/lib/money.ts`). Reads select `amount::text` (PostgREST returns numeric as a float otherwise); writes send text. Display formats the integer rupee part with Intl and appends the paise.
+- **Payments are voided, never deleted**: `payments.voided_at`, `voided_by`; `void_payment()` (SECURITY DEFINER, owner only, once). Clients have no update or delete grant on `payments`. Voided payments are shown greyed out and count nowhere: paid, balance, `record_payment`, `update_order`, `get_order_for_link_v2`, the board.
+- **record_payment()** (invoker, owner only) locks the order's amounts row, refuses amounts that are not positive or have more than 2 decimals, a future time, and an overpay unless `p_allow_overpay` (`SB422`).
+- **UPI link**: `upi://pay?pa=<id>&pn=<name>&am=<balance>&tn=Order%20%23<n>&cu=INR`, built the same way in SQL (`app.upi_link`) and TypeScript (`src/lib/upi.ts`), compared in a SQL test. `pa` is not encoded (validated charset; some apps reject `%40`). `pn` = the shop name if it is plain ASCII (`[A-Za-z0-9 .&'-]{1,60}`), otherwise the booking slug, because several UPI apps mangle non-ASCII payee names; then percent-encoded as UTF-8 (unreserved characters only). The UPI ID is also shown as text with a copy button, because some apps refuse prefilled amounts for personal IDs.
+- **Real UPI apps must be tested by hand** (Google Pay, PhonePe, Paytm, BHIM; Android and iPhone; QR scan and the deep link). No automated test can prove that an app accepts the link. The app never sees whether money arrived; the owner marks it received.
+- **Customer page**: deliberate change from Phase 3. `get_order_for_link_v2` (service role only) returns v1 plus `payment = { balance, upi_link }` ONLY when the status is ready. No total, payments list, phone or customer name. The page shows the status steps, and when ready the balance and a Pay button (or "Pay at the shop" / "Fully paid"). The order number is not sent to the page, except inside the UPI note.
+- **Calendar** `/app/calendar` (owner and staff): 35 days from the Monday of the chosen week, deliveries due (not delivered) against `daily_capacity` (full at capacity, over above it), trials from `orders.trial_date` shown separately, overdue orders on top. Dates are Asia/Kolkata calendar days. The wizard and the edit page warn when a due date goes over capacity; the owner may continue.
+
 ## Local testing
 Docker and the Supabase CLI were not usable in the first build sandbox. SQL tests use PGlite through Vitest, with a stub of Supabase's `auth`, roles and `storage` schemas (`supabase/tests/setup.sql`). Run `npm test`.
 
@@ -111,6 +125,10 @@ Docker and the Supabase CLI were not usable in the first build sandbox. SQL test
 - Phase 3 (`supabase/tests/orders.test.ts`, 47 tests): only service_role can execute `get_order_for_link`, `respond_to_design_version`, `rate_limit_hit` (has_function_privilege); order functions run as the caller; `app.rate_limits` has RLS and no grants; bucket limits; `boutiques.locale`; the storage path policy (owner only, own boutique, exact path shape); `create_order` (atomic, version 1, token, history, amounts, advance; refuses staff, missing/oversize/wrong-type/foreign files, no photo, two voices, advance above total, past due date, another boutique's customer, another customer's measurement, reused id, 11 photos); `update_order`, `add_order_media`, `remove_order_media` (version bumps, confirmed back to created, last photo kept); `get_order_for_link` (allowed fields only, null for wrong tokens, 30-day expiry); `respond_to_design_version` (stale version, one response per version, new version after a design change); `rate_limit_hit` windows.
 - Phase 3 app logic: order and response schemas, upload rules and paths, image resize maths, role rules, staff order payload (no amounts, phones, tokens; signed URLs only), customer page data (no ids, paths, customer, phone, amounts, voice), rate-limit IP header and keys, wa.me links, SITE_URL startup check, `/o/*` headers in the proxy.
 
+- Phase 4 (`supabase/tests/status_payments.test.ts`, 45 tests; 0010 applied on top of existing orders): grants and definer/invoker settings (has_function_privilege: `get_order_for_link_v2` service_role only); the fixed `upi_id` check; order numbers (backfill, sequence per shop, two rows in one insert, unique, not client-writable); trial date without a version bump; every status pair equals the app table; `update_order_status` rules for owner and staff; `order_timeline` labels including `design_changed` after confirmed; `record_payment` (part payments, overpay with and without allow, invalid amounts, future time, staff and other shop refused); `void_payment` (owner only, once, no delete or update); voided payments excluded everywhere; `get_order_for_link_v2` (nothing added before ready; only balance and link when ready; Gujarati name -> slug in `pn`; no link without UPI ID or with nothing due; gone after delivery; expired null); SQL and TypeScript URL encoding agree.
+- Phase 4 app logic: paise parsing, database text, formatting, balance and voided sums; transition buttons and disabled reasons; payment and settings schemas; UPI link builder; role rules; staff payloads for detail, list, board and calendar (no money tables, no `owner` key, no amounts, phones, tokens or UPI ID); customer page mapper (payment only when ready, link validated); calendar weeks, capacity and trials in India dates.
+- Known limit: PGlite has one connection, so two truly concurrent transactions (order numbers, overpay race) cannot be run here; the row locks are standard Postgres behaviour.
+
 ### Needs a real Supabase project (not verified)
 - Google OAuth end to end: provider setup, redirect URL allow list, PKCE code verifier cookie, `exchangeCodeForSession`.
 - Session cookies: names, chunking, refresh in `proxy.ts`, cache headers on refreshed responses, sign-out clearing cookies.
@@ -122,9 +140,10 @@ Docker and the Supabase CLI were not usable in the first build sandbox. SQL test
 - Partial Prerendering with a signed-in user: the streamed `/app` content must never be served to another user from a shared cache.
 - Phase 2: `create_customer`, `update_customer` and the customer delete through PostgREST (RPC exposure, error codes and constraint names in `error.message`); RLS with a real JWT; Unicode `ilike` search with the project's collation; a staff session's network responses contain no phone numbers (manual check).
 - Phase 3: the Storage API (bucket size and type limits, that `metadata.size` and `metadata.mimetype` are recorded as `app.check_order_media` expects, the path policy through the API, owner delete); signed URLs and their expiry; that `get_order_for_link`, `respond_to_design_version` and `rate_limit_hit` cannot be called with the publishable key through PostgREST; the custom error code `SB409` through PostgREST; MediaRecorder and photo decoding (HEIC) on real phones; that the `/o/*` headers survive on the host; the client IP header on the real host.
+- Phase 4: `record_payment`, `void_payment`, `order_timeline` and `get_order_for_link_v2` through PostgREST (RPC exposure, error codes `SB422`); that `total::text` / `amount::text` selects return strings; concurrent order numbering and concurrent payments on real Postgres; UPI deep link and QR in real apps (see above); WhatsApp message on a phone.
 
 ## Translations: needs native review
-Every Hindi and Gujarati string below was written by the AI assistant and **needs native review** before launch, especially garment, measurement and status terms (`Garments.*`, `Fields.*`, `Status.*`) and the customer-facing texts (`OrderLink.*`, `WhatsApp.*`). Regenerate this list when messages change.
+Every Hindi and Gujarati string below was written by the AI assistant and **needs native review** before launch, especially garment, measurement, status and money terms (`Garments.*`, `Fields.*`, `Status.*`, `StatusActions.*`, `Payments.*`, `Upi.*`) and the customer-facing texts (`OrderLink.*`, `WhatsApp.*`). Regenerate this list when messages change.
 
 | Key | English | Hindi (needs native review) | Gujarati (needs native review) |
 | --- | --- | --- | --- |
@@ -199,6 +218,13 @@ Every Hindi and Gujarati string below was written by the AI assistant and **need
 | `Validation.imageUnreadable` | This photo could not be read. Try a JPG or PNG. | यह फ़ोटो पढ़ी नहीं जा सकी। JPG या PNG आज़माएँ। | આ ફોટો વાંચી ન શકાયો. JPG અથવા PNG અજમાવો. |
 | `Validation.responseNoteRequired` | Tell the shop what to change. | दुकान को बताएँ कि क्या बदलना है। | દુકાનને જણાવો કે શું બદલવું છે. |
 | `Validation.responseNoteTooLong` | Use 1000 characters or fewer. | ज़्यादा से ज़्यादा 1000 अक्षर लिखें। | વધુમાં વધુ 1000 અક્ષર લખો. |
+| `Validation.dateInvalid` | Enter a valid date. | सही तारीख लिखें। | સાચી તારીખ લખો. |
+| `Validation.trialDatePast` | The trial date cannot be in the past. | ट्रायल की तारीख बीते दिन की नहीं हो सकती। | ટ્રાયલની તારીખ ભૂતકાળની ન હોઈ શકે. |
+| `Validation.trialAfterDue` | The trial date must be on or before the due date. | ट्रायल की तारीख डिलीवरी की तारीख या उससे पहले होनी चाहिए। | ટ્રાયલની તારીખ ડિલિવરીની તારીખ અથવા તે પહેલાંની હોવી જોઈએ. |
+| `Validation.amountRequired` | Enter the amount received. | मिली हुई रकम लिखें। | મળેલી રકમ લખો. |
+| `Validation.paymentInFuture` | The time cannot be in the future. | समय आगे का नहीं हो सकता। | સમય ભવિષ્યનો ન હોઈ શકે. |
+| `Validation.upiIdInvalid` | Enter a UPI ID like shopname@okaxis. | UPI ID ऐसे लिखें: shopname@okaxis. | UPI ID આ રીતે લખો: shopname@okaxis. |
+| `Validation.capacityInvalid` | Enter a number from 1 to 200. | 1 से 200 के बीच संख्या लिखें। | 1 થી 200 વચ્ચે સંખ્યા લખો. |
 | `App.navLabel` | Main | मुख्य | મુખ્ય |
 | `App.nav.today` | Today | आज | આજે |
 | `App.nav.orders` | Orders | ऑर्डर | ઓર્ડર |
@@ -314,6 +340,9 @@ Every Hindi and Gujarati string below was written by the AI assistant and **need
 | `Status.ready` | Ready | तैयार | તૈયાર |
 | `Status.delivered` | Delivered | दे दिया | આપી દીધો |
 | `WhatsApp.designLink` | Hello from {shop}. Please check your {garment} design and confirm it here: {link} | नमस्ते, {shop} की ओर से। कृपया अपने {garment} का डिज़ाइन देखें और यहाँ पक्का करें: {link} | નમસ્તે, {shop} તરફથી. કૃપા કરીને તમારા {garment} ની ડિઝાઇન જુઓ અને અહીં પાકી કરો: {link} |
+| `WhatsApp.readyWithUpi` | Hello from {shop}. Your {garment} (order #{number}) is ready. Balance: {balance}. Pay by UPI to {upiId}, or open this link and tap Pay: {link} | नमस्ते, {shop} की ओर से। आपका {garment} (ऑर्डर #{number}) तैयार है। बाकी: {balance}। UPI से {upiId} पर भेजें, या यह लिंक खोलकर Pay दबाएँ: {link} | નમસ્તે, {shop} તરફથી. તમારું {garment} (ઓર્ડર #{number}) તૈયાર છે. બાકી: {balance}. UPI થી {upiId} પર મોકલો, અથવા આ લિંક ખોલીને Pay દબાવો: {link} |
+| `WhatsApp.readyPayAtShop` | Hello from {shop}. Your {garment} (order #{number}) is ready. Balance: {balance}, to pay at the shop. Details: {link} | नमस्ते, {shop} की ओर से। आपका {garment} (ऑर्डर #{number}) तैयार है। बाकी: {balance}, दुकान पर दें। जानकारी: {link} | નમસ્તે, {shop} તરફથી. તમારું {garment} (ઓર્ડર #{number}) તૈયાર છે. બાકી: {balance}, દુકાને આપવાના. વિગત: {link} |
+| `WhatsApp.readyPaid` | Hello from {shop}. Your {garment} (order #{number}) is ready and fully paid. Details: {link} | नमस्ते, {shop} की ओर से। आपका {garment} (ऑर्डर #{number}) तैयार है और पूरा भुगतान हो चुका है। जानकारी: {link} | નમસ્તે, {shop} તરફથી. તમારું {garment} (ઓર્ડર #{number}) તૈયાર છે અને પૂરી ચુકવણી થઈ ગઈ છે. વિગત: {link} |
 | `Orders.title` | Orders | ऑर्डर | ઓર્ડર |
 | `Orders.new` | New order | नया ऑर्डर | નવો ઓર્ડર |
 | `Orders.searchLabel` | Search orders | ऑर्डर खोजें | ઓર્ડર શોધો |
@@ -426,6 +455,12 @@ Every Hindi and Gujarati string below was written by the AI assistant and **need
 | `Orders.errors.invalid` | Please check the details. | कृपया जानकारी जाँचें। | કૃપા કરીને વિગતો તપાસો. |
 | `Orders.errors.duplicate` | This order was already saved. Open the orders list. | यह ऑर्डर पहले ही सेव हो चुका है। ऑर्डर की सूची खोलें। | આ ઓર્ડર પહેલેથી સેવ થઈ ગયો છે. ઓર્ડરની યાદી ખોલો. |
 | `Orders.errors.generic` | Could not save. Please try again. | सेव नहीं हो सका। कृपया फिर से कोशिश करें। | સેવ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Orders.statusTitle` | Status | स्थिति | સ્થિતિ |
+| `Orders.readyTitle` | Tell the customer it is ready | ग्राहक को बताएँ कि तैयार है | ગ્રાહકને જણાવો કે તૈયાર છે |
+| `Orders.sendReady` | Send ready message on WhatsApp | WhatsApp पर तैयार होने का संदेश भेजें | WhatsApp પર તૈયાર થયાનો સંદેશ મોકલો |
+| `Orders.trialOn` | Trial {date} | ट्रायल {date} | ટ્રાયલ {date} |
+| `Orders.trialDate` | Trial date (optional) | ट्रायल की तारीख (वैकल्पिक) | ટ્રાયલની તારીખ (વૈકલ્પિક) |
+| `Orders.trialDateHint` | Shown on the calendar. Leave empty if there is no trial. | कैलेंडर में दिखेगी। ट्रायल न हो तो खाली छोड़ें। | કેલેન્ડરમાં દેખાશે. ટ્રાયલ ન હોય તો ખાલી રાખો. |
 | `OrderLink.fromShop` | From {shop} | {shop} की ओर से | {shop} તરફથી |
 | `OrderLink.invalidTitle` | This link is not available | यह लिंक उपलब्ध नहीं है | આ લિંક ઉપલબ્ધ નથી |
 | `OrderLink.invalidBody` | The link may be wrong or no longer active. Please contact the shop. | लिंक गलत हो सकता है या अब चालू नहीं है। कृपया दुकान से संपर्क करें। | લિંક ખોટી હોઈ શકે છે અથવા હવે ચાલુ નથી. કૃપા કરીને દુકાનનો સંપર્ક કરો. |
@@ -451,4 +486,115 @@ Every Hindi and Gujarati string below was written by the AI assistant and **need
 | `OrderLink.errors.invalidLink` | This link is not available. Please contact the shop. | यह लिंक उपलब्ध नहीं है। कृपया दुकान से संपर्क करें। | આ લિંક ઉપલબ્ધ નથી. કૃપા કરીને દુકાનનો સંપર્ક કરો. |
 | `OrderLink.errors.limited` | Too many attempts. Please wait a few minutes and try again. | बहुत ज़्यादा कोशिशें। कुछ मिनट रुककर फिर से कोशिश करें। | બહુ વધારે પ્રયાસ. થોડી મિનિટ રાહ જોઈને ફરી પ્રયાસ કરો. |
 | `OrderLink.errors.generic` | Could not send. Please try again. | भेजा नहीं जा सका। कृपया फिर से कोशिश करें। | મોકલી ન શકાયું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `OrderLink.payTitle` | Payment | भुगतान | ચુકવણી |
+| `OrderLink.balanceDue` | Balance due: {amount} | बाकी रकम: {amount} | બાકી રકમ: {amount} |
+| `OrderLink.pay` | Pay {amount} with UPI | UPI से {amount} दें | UPI થી {amount} ચૂકવો |
+| `OrderLink.payAtShop` | Please pay {amount} at the shop. | कृपया दुकान पर {amount} दें। | કૃપા કરીને દુકાને {amount} ચૂકવો. |
+| `OrderLink.paidInFull` | Fully paid. Thank you! | पूरा भुगतान हो गया। धन्यवाद! | પૂરી ચુકવણી થઈ ગઈ. આભાર! |
+| `OrderLink.payNote` | After you pay, the shop marks it received. It may take a little while to show here. | पैसे भेजने के बाद दुकान उसे दर्ज करेगी। यहाँ दिखने में थोड़ा समय लग सकता है। | તમે ચૂકવો પછી દુકાન તેને નોંધશે. અહીં દેખાવામાં થોડો સમય લાગી શકે છે. |
+| `StatusActions.waitingForCustomer` | Waiting for the customer to confirm the design. Send the customer link. | ग्राहक के डिज़ाइन पक्का करने का इंतज़ार है। ग्राहक को लिंक भेजें। | ગ્રાહક ડિઝાઇન પાકી કરે તેની રાહ છે. ગ્રાહકને લિંક મોકલો. |
+| `StatusActions.deliveredFinal` | Delivered. No further steps. | दे दिया। आगे कोई चरण नहीं। | આપી દીધો. હવે કોઈ પગલું નથી. |
+| `StatusActions.backToStitching` | Back to stitching (alterations) | वापस सिलाई में (बदलाव) | પાછું સિલાઈમાં (ફેરફાર) |
+| `StatusActions.moveTo.cutting` | Start cutting | कटिंग शुरू करें | કટિંગ શરૂ કરો |
+| `StatusActions.moveTo.stitching` | Start stitching | सिलाई शुरू करें | સિલાઈ શરૂ કરો |
+| `StatusActions.moveTo.trial` | Ready for trial | ट्रायल के लिए तैयार | ટ્રાયલ માટે તૈયાર |
+| `StatusActions.moveTo.ready` | Mark ready | तैयार करें | તૈયાર કરો |
+| `StatusActions.moveTo.delivered` | Mark delivered | दे दिया करें | આપી દીધો કરો |
+| `StatusActions.designNotConfirmed` | Cutting is locked until the customer confirms design version {version}. | ग्राहक के डिज़ाइन संस्करण {version} पक्का करने तक कटिंग बंद है। | ગ્રાહક ડિઝાઇન આવૃત્તિ {version} પાકી કરે ત્યાં સુધી કટિંગ બંધ છે. |
+| `StatusActions.deliverWithBalanceTitle` | Balance due | पैसे बाकी हैं | પૈસા બાકી છે |
+| `StatusActions.deliverWithBalanceBody` | {amount} is still due on this order. Mark it delivered anyway? | इस ऑर्डर पर {amount} अभी बाकी है। फिर भी दे दिया करें? | આ ઓર્ડર પર {amount} હજી બાકી છે. છતાં આપી દીધો કરવો છે? |
+| `StatusActions.deliverAnyway` | Mark delivered | दे दिया करें | આપી દીધો કરો |
+| `StatusActions.cancel` | Cancel | रद्द करें | રદ કરો |
+| `StatusActions.errors.forbidden` | You cannot change this order. | आप यह ऑर्डर नहीं बदल सकते। | તમે આ ઓર્ડર બદલી શકતા નથી. |
+| `StatusActions.errors.notFound` | This order no longer exists. | यह ऑर्डर अब मौजूद नहीं है। | આ ઓર્ડર હવે નથી. |
+| `StatusActions.errors.designNotConfirmed` | The current design is not confirmed yet. | अभी का डिज़ाइन अभी पक्का नहीं है। | હાલની ડિઝાઇન હજી પાકી નથી. |
+| `StatusActions.errors.staleStatus` | Someone changed this order a moment ago. The page has been updated. | किसी ने अभी-अभी यह ऑर्डर बदला है। पेज अपडेट हो गया है। | કોઈએ હમણાં જ આ ઓર્ડર બદલ્યો. પેજ અપડેટ થયું છે. |
+| `StatusActions.errors.generic` | Could not change the status. Please try again. | स्थिति नहीं बदल सकी। कृपया फिर से कोशिश करें। | સ્થિતિ બદલી ન શકાઈ. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Timeline.steps` | Status steps | स्थिति के चरण | સ્થિતિનાં પગલાં |
+| `Timeline.notReached` | Not yet | अभी नहीं | હજી નહીં |
+| `Timeline.history` | History | इतिहास | ઇતિહાસ |
+| `Timeline.actor.owner` | Owner | मालिक | માલિક |
+| `Timeline.actor.staff` | Staff | स्टाफ़ | સ્ટાફ |
+| `Timeline.actor.customer` | Customer | ग्राहक | ગ્રાહક |
+| `Timeline.actor.design_changed` | Design changed | डिज़ाइन बदला | ડિઝાઇન બદલાઈ |
+| `Timeline.actor.former_member` | Former member | पुराना सदस्य | જૂનો સભ્ય |
+| `Board.label` | Order board | ऑर्डर बोर्ड | ઓર્ડર બોર્ડ |
+| `Board.swipeHint` | Swipe sideways to see every status. | सारी स्थितियाँ देखने के लिए बगल में स्वाइप करें। | બધી સ્થિતિ જોવા માટે બાજુમાં સ્વાઇપ કરો. |
+| `Board.emptyColumn` | No orders here. | यहाँ कोई ऑर्डर नहीं। | અહીં કોઈ ઓર્ડર નથી. |
+| `Board.balanceDue` | Due {amount} | बाकी {amount} | બાકી {amount} |
+| `Board.viewLabel` | View | दृश्य | દેખાવ |
+| `Board.viewList` | List | सूची | યાદી |
+| `Board.viewBoard` | Board | बोर्ड | બોર્ડ |
+| `Payments.title` | Payments | भुगतान | ચુકવણી |
+| `Payments.total` | Total | कुल | કુલ |
+| `Payments.paid` | Paid | मिला | મળ્યા |
+| `Payments.balance` | Balance | बाकी | બાકી |
+| `Payments.overpaid` | Overpaid by {amount}. | {amount} ज़्यादा मिला। | {amount} વધારે મળ્યા. |
+| `Payments.noPayments` | No payments yet. | अभी कोई भुगतान नहीं। | હજી કોઈ ચુકવણી નથી. |
+| `Payments.kind.advance` | Advance | एडवांस | એડવાન્સ |
+| `Payments.kind.payment` | Payment | भुगतान | ચુકવણી |
+| `Payments.void` | Void | रद्द करें | રદ કરો |
+| `Payments.voidTitle` | Void this payment? | यह भुगतान रद्द करें? | આ ચુકવણી રદ કરવી છે? |
+| `Payments.voidBody` | {payment} will stay in the list, greyed out, and will no longer count. Use this only for a payment entered by mistake. It cannot be undone. | {payment} सूची में धुंधला दिखेगा और अब गिना नहीं जाएगा। इसका इस्तेमाल सिर्फ़ गलती से डाले गए भुगतान के लिए करें। इसे वापस नहीं किया जा सकता। | {payment} યાદીમાં ઝાંખી દેખાશે અને હવે ગણાશે નહીં. ફક્ત ભૂલથી નાખેલી ચુકવણી માટે જ વાપરો. આ પાછું કરી શકાશે નહીં. |
+| `Payments.voidConfirm` | Void payment | भुगतान रद्द करें | ચુકવણી રદ કરો |
+| `Payments.voidedAt` | voided {date} | {date} को रद्द किया | {date} એ રદ કરી |
+| `Payments.record` | Mark received | पैसे मिले दर्ज करें | પૈસા મળ્યા નોંધો |
+| `Payments.recordTitle` | Mark money received | मिले हुए पैसे दर्ज करें | મળેલા પૈસા નોંધો |
+| `Payments.amount` | Amount (₹) | रकम (₹) | રકમ (₹) |
+| `Payments.receivedAt` | Received at | कब मिले | ક્યારે મળ્યા |
+| `Payments.receivedAtHint` | Leave empty for now. | अभी के लिए खाली छोड़ें। | હમણાં માટે ખાલી રાખો. |
+| `Payments.method` | Paid by | कैसे दिया | કેવી રીતે આપ્યા |
+| `Payments.overpayWarning` | This is more than the balance of {balance}. | यह बाकी रकम {balance} से ज़्यादा है। | આ બાકી રકમ {balance} કરતાં વધારે છે. |
+| `Payments.overpayConfirm` | Yes, the customer paid more than the balance | हाँ, ग्राहक ने बाकी से ज़्यादा दिया | હા, ગ્રાહકે બાકી કરતાં વધારે આપ્યા |
+| `Payments.cannotSee` | SilaiBook cannot see whether money arrived. Check your UPI app or the cash, then tap Mark received. | SilaiBook नहीं देख सकता कि पैसे आए या नहीं। अपना UPI ऐप या नकद जाँचें, फिर 'पैसे मिले दर्ज करें' दबाएँ। | SilaiBook જોઈ શકતું નથી કે પૈસા આવ્યા કે નહીં. તમારી UPI એપ અથવા રોકડ તપાસો, પછી 'પૈસા મળ્યા નોંધો' દબાવો. |
+| `Payments.saved` | Payment saved. | भुगतान सेव हो गया। | ચુકવણી સેવ થઈ. |
+| `Payments.cancel` | Cancel | रद्द करें | રદ કરો |
+| `Payments.save` | Save payment | भुगतान सेव करें | ચુકવણી સેવ કરો |
+| `Payments.saving` | Saving… | सेव हो रहा है… | સેવ થઈ રહ્યું છે… |
+| `Payments.deliveredBalanceDue` | Delivered, {amount} due | दे दिया, {amount} बाकी | આપી દીધો, {amount} બાકી |
+| `Payments.errors.forbidden` | Only the shop owner can do this. | यह सिर्फ़ दुकान के मालिक कर सकते हैं। | આ ફક્ત દુકાનના માલિક કરી શકે છે. |
+| `Payments.errors.notFound` | This order or payment no longer exists. | यह ऑर्डर या भुगतान अब मौजूद नहीं है। | આ ઓર્ડર અથવા ચુકવણી હવે નથી. |
+| `Payments.errors.needsOverpayConfirm` | This is more than the balance of {balance}. Tick the box to record it anyway. | यह बाकी रकम {balance} से ज़्यादा है। फिर भी दर्ज करने के लिए बॉक्स पर टिक करें। | આ બાકી રકમ {balance} કરતાં વધારે છે. છતાં નોંધવા માટે બોક્સ પર ટિક કરો. |
+| `Payments.errors.alreadyVoided` | This payment is already voided. | यह भुगतान पहले ही रद्द हो चुका है। | આ ચુકવણી પહેલેથી રદ થઈ ગઈ છે. |
+| `Payments.errors.invalid` | Please check the amount and the time. | कृपया रकम और समय जाँचें। | કૃપા કરીને રકમ અને સમય તપાસો. |
+| `Payments.errors.generic` | Could not save. Please try again. | सेव नहीं हो सका। कृपया फिर से कोशिश करें। | સેવ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Upi.title` | Collect by UPI | UPI से पैसे लें | UPI થી પૈસા લો |
+| `Upi.noUpi` | Add your shop's UPI ID in Settings to show a payment link and QR code. | पेमेंट लिंक और QR कोड दिखाने के लिए सेटिंग्स में दुकान का UPI ID डालें। | પેમેન્ટ લિંક અને QR કોડ બતાવવા માટે સેટિંગ્સમાં દુકાનનું UPI ID નાખો. |
+| `Upi.openSettings` | Open settings | सेटिंग्स खोलें | સેટિંગ્સ ખોલો |
+| `Upi.nothingDue` | Nothing is due. | कुछ बाकी नहीं है। | કંઈ બાકી નથી. |
+| `Upi.amount` | Balance {amount} | बाकी {amount} | બાકી {amount} |
+| `Upi.qrAlt` | UPI QR code for {amount} | {amount} के लिए UPI QR कोड | {amount} માટે UPI QR કોડ |
+| `Upi.scan` | Scan with any UPI app | किसी भी UPI ऐप से स्कैन करें | કોઈ પણ UPI એપથી સ્કેન કરો |
+| `Upi.open` | Open UPI app | UPI ऐप खोलें | UPI એપ ખોલો |
+| `Upi.upiId` | UPI ID | UPI ID | UPI ID |
+| `Upi.copy` | Copy | कॉपी करें | કૉપિ કરો |
+| `Upi.copied` | Copied | कॉपी हो गया | કૉપિ થયું |
+| `Upi.personalIdNote` | Some UPI apps do not accept a prefilled amount for personal UPI IDs. Then the customer can pay {amount} to the UPI ID above. | कुछ UPI ऐप निजी UPI ID पर पहले से भरी रकम नहीं मानते। तब ग्राहक ऊपर दिए UPI ID पर {amount} भेज सकता है। | કેટલીક UPI એપ અંગત UPI ID પર પહેલેથી ભરેલી રકમ સ્વીકારતી નથી. ત્યારે ગ્રાહક ઉપરના UPI ID પર {amount} મોકલી શકે છે. |
+| `Upi.cannotSee` | SilaiBook cannot see whether money arrived. When you see it in your UPI app, tap Mark received. | SilaiBook नहीं देख सकता कि पैसे आए या नहीं। अपने UPI ऐप में दिखे तब 'पैसे मिले दर्ज करें' दबाएँ। | SilaiBook જોઈ શકતું નથી કે પૈસા આવ્યા કે નહીં. તમારી UPI એપમાં દેખાય ત્યારે 'પૈસા મળ્યા નોંધો' દબાવો. |
+| `Settings.title` | Settings | सेटिंग्स | સેટિંગ્સ |
+| `Settings.intro` | More settings come later. | और सेटिंग्स बाद में आएँगी। | વધુ સેટિંગ્સ પછી આવશે. |
+| `Settings.upiId` | Shop UPI ID | दुकान का UPI ID | દુકાનનું UPI ID |
+| `Settings.upiIdHint` | For example shopname@okaxis. Customers pay to this ID. | जैसे shopname@okaxis. ग्राहक इसी ID पर पैसे भेजते हैं। | જેમ કે shopname@okaxis. ગ્રાહકો આ ID પર પૈસા મોકલે છે. |
+| `Settings.dailyCapacity` | Deliveries per day | रोज़ की डिलीवरी | રોજની ડિલિવરી |
+| `Settings.dailyCapacityHint` | The calendar warns when a day has more deliveries than this. | किसी दिन इससे ज़्यादा डिलीवरी होने पर कैलेंडर चेतावनी देगा। | કોઈ દિવસે આનાથી વધુ ડિલિવરી હોય ત્યારે કેલેન્ડર ચેતવણી આપશે. |
+| `Settings.locale` | Language of customer messages | ग्राहक संदेशों की भाषा | ગ્રાહક સંદેશની ભાષા |
+| `Settings.saved` | Saved. | सेव हो गया। | સેવ થયું. |
+| `Settings.loadError` | We could not load settings. Please try again. | सेटिंग्स लोड नहीं हो सकीं। कृपया फिर से कोशिश करें। | સેટિંગ્સ લોડ ન થઈ શક્યાં. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Settings.errors.forbidden` | Only the shop owner can do this. | यह सिर्फ़ दुकान के मालिक कर सकते हैं। | આ ફક્ત દુકાનના માલિક કરી શકે છે. |
+| `Settings.errors.generic` | Could not save. Please try again. | सेव नहीं हो सका। कृपया फिर से कोशिश करें। | સેવ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Calendar.title` | Calendar | कैलेंडर | કેલેન્ડર |
+| `Calendar.intro` | Deliveries due per day against your daily capacity, and trials. | हर दिन की डिलीवरी आपकी रोज़ की क्षमता के मुकाबले, और ट्रायल। | દરેક દિવસની ડિલિવરી તમારી રોજની ક્ષમતા સામે, અને ટ્રાયલ. |
+| `Calendar.prev` | Earlier | पहले | પહેલાં |
+| `Calendar.next` | Later | बाद में | પછી |
+| `Calendar.thisWeek` | This week | यह हफ़्ता | આ અઠવાડિયું |
+| `Calendar.overdue` | Overdue | देर हो चुकी | મોડું થયું |
+| `Calendar.overdueHint` | Due before today and not delivered. | आज से पहले देना था और अभी नहीं दिया। | આજ પહેલાં આપવાનું હતું અને હજી આપ્યું નથી. |
+| `Calendar.deliveries` | Deliveries | डिलीवरी | ડિલિવરી |
+| `Calendar.trials` | Trials | ट्रायल | ટ્રાયલ |
+| `Calendar.capacity` | {count} of {capacity} | {capacity} में से {count} | {capacity} માંથી {count} |
+| `Calendar.overCapacity` | Over capacity | क्षमता से ज़्यादा | ક્ષમતા કરતાં વધુ |
+| `Calendar.today` | Today | आज | આજે |
+| `Calendar.dayEmpty` | Nothing planned. | कुछ तय नहीं। | કંઈ નક્કી નથી. |
+| `Calendar.loadError` | We could not load the calendar. Please try again. | कैलेंडर लोड नहीं हो सका। कृपया फिर से कोशिश करें। | કેલેન્ડર લોડ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `Calendar.overCapacityWarning` | That day would have {count} deliveries; your daily capacity is {capacity}. You can still save. | उस दिन {count} डिलीवरी हो जाएँगी; आपकी रोज़ की क्षमता {capacity} है। फिर भी सेव कर सकते हैं। | તે દિવસે {count} ડિલિવરી થઈ જશે; તમારી રોજની ક્ષમતા {capacity} છે. છતાં સેવ કરી શકો છો. |
 | `LOCALE_LABELS` (src/i18n/routing.ts) | English | ?????? | ??????? |

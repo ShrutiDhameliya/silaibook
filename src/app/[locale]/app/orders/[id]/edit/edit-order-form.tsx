@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { useMediaUploads } from "../../media-uploads";
 import { PhotoPicker, type ShownPhoto } from "../../photo-picker";
 import { VoiceRecorder } from "../../voice-recorder";
+import { CapacityWarning } from "../../new/money-step";
 
 type Existing = { id: string; type: MediaType; url: string | null };
 type MeasurementOption = { id: string; garment: string; createdAt: string };
@@ -23,7 +24,7 @@ export function EditOrderForm(props: {
   orderId: string;
   boutiqueId: string;
   today: string;
-  initial: { garment: string; measurementId: string | null; notes: string; dueDate: string; total: string };
+  initial: { garment: string; measurementId: string | null; notes: string; dueDate: string; trialDate: string | null; total: string };
   media: Existing[];
   measurements: MeasurementOption[];
 }) {
@@ -33,8 +34,9 @@ export function EditOrderForm(props: {
   const v = useTranslations("Validation");
   const format = useFormatter();
   const router = useRouter();
-  const [state, formAction, saving] = useActionState<OrderFormState, FormData>(updateOrder.bind(null, props.orderId, props.initial.dueDate), {});
+  const [state, formAction, saving] = useActionState<OrderFormState, FormData>(updateOrder.bind(null, props.orderId, { dueDate: props.initial.dueDate, trialDate: props.initial.trialDate }), {});
   const [garment, setGarment] = useState(props.initial.garment);
+  const [due, setDue] = useState(props.initial.dueDate);
   const [mediaError, setMediaError] = useState<OrderErrorKey | null>(null);
   const [busy, startBusy] = useTransition();
   const [existing, setExisting] = useState<Existing[]>(props.media);
@@ -140,8 +142,14 @@ export function EditOrderForm(props: {
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="dueDate" className="text-sm font-medium">{t("dueDate")}</label>
-            <input id="dueDate" name="dueDate" type="date" className={cn(inputClass, "mt-1")} defaultValue={props.initial.dueDate} />
+            <input id="dueDate" name="dueDate" type="date" className={cn(inputClass, "mt-1")} value={due} onChange={(e) => setDue(e.target.value)} />
+            {due !== props.initial.dueDate && <CapacityWarning date={due} excludeOrderId={props.orderId} />}
             {fe.dueDate && <p className="mt-1 text-sm text-destructive">{v(fe.dueDate)}</p>}
+          </div>
+          <div>
+            <label htmlFor="trialDate" className="text-sm font-medium">{t("trialDate")}</label>
+            <input id="trialDate" name="trialDate" type="date" className={cn(inputClass, "mt-1")} defaultValue={props.initial.trialDate ?? ""} />
+            {fe.trialDate && <p className="mt-1 text-sm text-destructive">{v(fe.trialDate)}</p>}
           </div>
           <div>
             <label htmlFor="total" className="text-sm font-medium">{t("total")}</label>

@@ -1,5 +1,6 @@
 import "server-only";
 import { clientIp, hit as defaultHit, type Scope } from "@/lib/rate-limit";
+import { paiseFromDb } from "@/lib/money";
 import { isStatus, type Status } from "@/lib/orders/status";
 
 // Customer link (/o/[token]). No session: the token is the only key. The page
@@ -19,6 +20,9 @@ export type PublicOrder = {
   history: { status: Status; at: string }[];
   photos: { type: "cloth" | "design"; src: string }[];
   response: { response: "confirmed" | "change_requested"; note: string | null; at: string } | null;
+  // Phase 4, deliberate change: ONLY when the status is ready, the balance
+  // (paise) and the shop's UPI link. Never the total, payments, phone or name.
+  payment?: { balancePaise: number; upiLink: string | null };
 };
 
 type Raw = {
@@ -31,11 +35,12 @@ type Raw = {
   history?: unknown;
   media?: unknown;
   response?: unknown;
+  payment?: unknown;
 };
 
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 
-// Picks the allowed fields from get_order_for_link and replaces media paths
+// Picks the allowed fields from get_order_for_link_v2 and replaces media paths
 // with this site's media URLs. Anything else in `raw` is dropped.
 export function toPublicOrder(raw: unknown, token: string): PublicOrder | null {
   if (!raw || typeof raw !== "object" || !TOKEN_RE.test(token)) return null;
@@ -60,7 +65,21 @@ export function toPublicOrder(raw: unknown, token: string): PublicOrder | null {
       ? { response: kind, note: str(resp.note), at: resp.at }
       : null;
 
+  let payment: PublicOrder["payment"];
+  const pay = r.payment as { balance?: unknown; upi_link?: unknown } | undefined;
+  if (status === "ready" && pay && typeof pay.balance === "string") {
+    let balancePaise: number;
+    try {
+      balancePaise = paiseFromDb(pay.balance);
+    } catch {
+      return null;
+    }
+    const link = typeof pay.upi_link === "string" && /^upi:\/\/pay\?[A-Za-z0-9@%&=._~\-]+$/.test(pay.upi_link) ? pay.upi_link : null;
+    payment = { balancePaise: Math.max(0, balancePaise), upiLink: link };
+  }
+
   return {
+    ...(payment ? { payment } : {}),
     shopName: r.shop_name as string,
     garment: r.garment_type as string,
     notes: str(r.design_notes),
@@ -73,10 +92,10 @@ export function toPublicOrder(raw: unknown, token: string): PublicOrder | null {
   };
 }
 
-type Rpc = (fn: "get_order_for_link", args: { p_token: string }) => Promise<{ data: unknown; error: unknown }>;
+type Rpc = (fn: "get_order_for_link_v2", args: { p_token: string }) => Promise<{ data: unknown; error: unknown }>;
 export type LinkDeps = { rpc: Rpc; hit: (scope: Scope, id: string) => Promise<boolean> };
 
-async function defaultRpc(fn: "get_order_for_link", args: { p_token: string }) {
+async function defaultRpc(fn: "get_order_for_link_v2", args: { p_token: string }) {
   const { adminClient } = await import("@/lib/supabase/admin");
   const { data, error } = await adminClient().rpc(fn, args);
   return { data, error };
@@ -88,7 +107,7 @@ const defaults: LinkDeps = { rpc: defaultRpc, hit: (s, id) => defaultHit(s, id) 
 export async function loadOrderForLink(token: string, headers: Headers, deps: LinkDeps = defaults): Promise<PublicOrder | null> {
   if (!TOKEN_RE.test(token)) return null;
   if (!(await deps.hit("linkView", clientIp(headers)))) return null;
-  const { data, error } = await deps.rpc("get_order_for_link", { p_token: token });
+  const { data, error } = await deps.rpc("get_order_for_link_v2", { p_token: token });
   if (error || !data) return null;
   return toPublicOrder(data, token);
 }
@@ -97,7 +116,7 @@ export async function loadOrderForLink(token: string, headers: Headers, deps: Li
 export async function linkPhotoPath(token: string, index: number, headers: Headers, deps: LinkDeps = defaults): Promise<string | null> {
   if (!TOKEN_RE.test(token) || !Number.isInteger(index) || index < 0 || index > 20) return null;
   if (!(await deps.hit("linkMedia", clientIp(headers)))) return null;
-  const { data, error } = await deps.rpc("get_order_for_link", { p_token: token });
+  const { data, error } = await deps.rpc("get_order_for_link_v2", { p_token: token });
   if (error || !data) return null;
   const media = ((data as Raw).media ?? []) as { type?: unknown; path?: unknown }[];
   const photo = media.filter((m) => m && (m.type === "cloth" || m.type === "design"))[index];

@@ -12,8 +12,11 @@ import { measurementSchema } from "@/lib/measurements/schema";
 import { can, type Permission } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import type { ValidationKey } from "@/lib/validation/boutique";
+import { paiseToDb } from "@/lib/money";
+import { dayLoad } from "./data";
 import { createOrderSchema, mediaItemSchema, updateOrderSchema } from "./schema";
 import { todayInIndia } from "./status";
+import { MANUAL_TARGETS } from "./transitions";
 import { UUID_RE, pathBelongsTo } from "./upload-rules";
 
 // Message keys under Orders.errors and Validation. Actions never translate.
@@ -76,6 +79,7 @@ export async function createOrder(_prev: OrderFormState, formData: FormData): Pr
   if (!v.media.every((x) => pathBelongsTo(x.path, m.boutique.id, v.id))) return { error: "mediaInvalid" };
 
   const db = await createClient();
+  // Money goes to the database as text built from integer paise (no floats).
   const { error } = await db.rpc("create_order", {
     p_id: v.id,
     p_customer_id: v.customerId,
@@ -83,25 +87,37 @@ export async function createOrder(_prev: OrderFormState, formData: FormData): Pr
     p_measurement_id: v.measurementId,
     p_design_notes: v.notes || null,
     p_due_date: v.dueDate,
-    p_total: v.total,
-    p_advance: v.advance,
+    p_total: paiseToDb(v.total),
+    p_advance: paiseToDb(v.advance),
     p_advance_method: v.advance > 0 ? v.method : null,
     p_media: v.media,
   });
   if (error) return mapDbError(error);
+  if (v.trialDate) {
+    // Separate update (create_order of 0009 has no trial date). If it fails the
+    // order still exists; the owner can set the trial date on the edit page.
+    const { error: e2 } = await db.from("orders").update({ trial_date: v.trialDate }).eq("id", v.id).eq("boutique_id", m.boutique.id);
+    if (e2) console.error("could not set trial date", { code: e2.code });
+  }
   redirect(`/app/orders/${v.id}?created=1`);
 }
 
-export async function updateOrder(id: string, currentDueDate: string, _prev: OrderFormState, formData: FormData): Promise<OrderFormState> {
+export async function updateOrder(
+  id: string,
+  current: { dueDate: string; trialDate: string | null },
+  _prev: OrderFormState,
+  formData: FormData,
+): Promise<OrderFormState> {
   const m = await authorize("order.edit");
   if (!m) return { error: "forbidden" };
   if (!isUuid(id)) return { error: "notFound" };
   const mid = String(formData.get("measurementId") ?? "");
-  const parsed = updateOrderSchema(todayInIndia(new Date()), currentDueDate).safeParse({
+  const parsed = updateOrderSchema(todayInIndia(new Date()), current).safeParse({
     garment: String(formData.get("garment") ?? ""),
     measurementId: mid === "" ? null : mid,
     notes: String(formData.get("notes") ?? ""),
     dueDate: String(formData.get("dueDate") ?? ""),
+    trialDate: String(formData.get("trialDate") ?? ""),
     total: String(formData.get("total") ?? ""),
   });
   if (!parsed.success) return { fieldErrors: fieldErrors(parsed.error) };
@@ -113,10 +129,44 @@ export async function updateOrder(id: string, currentDueDate: string, _prev: Ord
     p_measurement_id: v.measurementId,
     p_design_notes: v.notes || null,
     p_due_date: v.dueDate,
-    p_total: v.total,
+    p_total: paiseToDb(v.total),
   });
   if (error) return mapDbError(error);
+  if (v.trialDate !== current.trialDate) {
+    const { error: e2 } = await db.from("orders").update({ trial_date: v.trialDate }).eq("id", id).eq("boutique_id", m.boutique.id);
+    if (e2) return mapDbError(e2);
+  }
   redirect(`/app/orders/${id}`);
+}
+
+// ---------------------------------------------------------------------------
+// Status (owner and staff). Only through update_order_status(); the database
+// trigger decides which transitions are allowed. "confirmed" is never accepted.
+// ---------------------------------------------------------------------------
+export type StatusErrorKey = "forbidden" | "notFound" | "designNotConfirmed" | "staleStatus" | "generic";
+
+export async function changeStatus(orderId: string, to: string): Promise<{ ok: true } | { ok: false; error: StatusErrorKey }> {
+  const m = await authorize("order.updateStatus");
+  if (!m) return { ok: false, error: "forbidden" };
+  const target = z.enum(MANUAL_TARGETS).safeParse(to);
+  if (!isUuid(orderId) || !target.success) return { ok: false, error: "staleStatus" };
+  const db = await createClient();
+  const { error } = await db.rpc("update_order_status", { p_order_id: orderId, p_status: target.data });
+  if (!error) return { ok: true };
+  if (error.code === "P0002") return { ok: false, error: "notFound" };
+  if (error.code === "42501") return { ok: false, error: "forbidden" };
+  if (error.code === "23514" && /not confirmed/i.test(error.message)) return { ok: false, error: "designNotConfirmed" };
+  if (error.code === "23514") return { ok: false, error: "staleStatus" };
+  console.error("changeStatus failed", { code: error.code });
+  return { ok: false, error: "generic" };
+}
+
+// Capacity warning in the wizard and the edit page (owner only).
+export async function deliveriesOnDay(date: string, excludeOrderId?: string): Promise<{ count: number; capacity: number } | null> {
+  const m = await authorize("order.create");
+  if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
+  if (excludeOrderId !== undefined && !isUuid(excludeOrderId)) return null;
+  return dayLoad(await createClient(), m, date, excludeOrderId);
 }
 
 export type MediaResult = { ok: true; id: string } | { ok: false; error: OrderErrorKey };

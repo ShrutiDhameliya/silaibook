@@ -1,15 +1,45 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { inputClass } from "@/components/form-styles";
+import { parseRupees } from "@/lib/money";
+import { deliveriesOnDay } from "@/lib/orders/actions";
 import { PAYMENT_METHODS, addDays, type PaymentMethod } from "@/lib/orders/status";
 import type { ValidationKey } from "@/lib/validation/boutique";
 import { cn } from "@/lib/utils";
+
+// Warns when the chosen day already has `capacity` deliveries or more. The
+// owner may continue: it is a warning, not a block.
+export function CapacityWarning({ date, excludeOrderId }: { date: string; excludeOrderId?: string }) {
+  const t = useTranslations("Calendar");
+  const [load, setLoad] = useState<{ date: string; count: number; capacity: number } | null>(null);
+  useEffect(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    let alive = true;
+    const id = setTimeout(async () => {
+      const r = await deliveriesOnDay(date, excludeOrderId);
+      if (alive && r) setLoad({ date, ...r });
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
+  }, [date, excludeOrderId]);
+  if (!load || load.date !== date || load.count < load.capacity) return null;
+  return (
+    <p role="status" className="mt-2 rounded-lg bg-gold/15 p-3 text-sm">
+      {t("overCapacityWarning", { count: load.count + 1, capacity: load.capacity })}
+    </p>
+  );
+}
 
 export function MoneyStep(props: {
   today: string;
   dueDate: string;
   onDueDate: (d: string) => void;
+  trialDate: string;
+  onTrialDate: (d: string) => void;
   total: string;
   onTotal: (v: string) => void;
   advance: string;
@@ -20,7 +50,8 @@ export function MoneyStep(props: {
 }) {
   const t = useTranslations("Orders");
   const v = useTranslations("Validation");
-  const showMethod = props.advance.replace(/[₹,\s]/g, "") !== "" && Number(props.advance.replace(/[₹,\s]/g, "")) > 0;
+  const adv = parseRupees(props.advance);
+  const showMethod = typeof adv === "number" && !Number.isNaN(adv) && adv > 0;
 
   return (
     <div className="space-y-4">
@@ -44,6 +75,16 @@ export function MoneyStep(props: {
           })}
         </div>
         {props.errors.dueDate && <p className="mt-1 text-sm text-destructive">{v(props.errors.dueDate)}</p>}
+        <CapacityWarning date={props.dueDate} />
+      </div>
+
+      <div>
+        <label htmlFor="trial" className="text-sm font-medium">{t("trialDate")}</label>
+        <input
+          id="trial" type="date" min={props.today} max={props.dueDate || undefined} className={cn(inputClass, "mt-1")}
+          value={props.trialDate} onChange={(e) => props.onTrialDate(e.target.value)} aria-invalid={!!props.errors.trialDate} aria-describedby="trial-hint"
+        />
+        {props.errors.trialDate ? <p className="mt-1 text-sm text-destructive">{v(props.errors.trialDate)}</p> : <p id="trial-hint" className="mt-1 text-sm text-muted-foreground">{t("trialDateHint")}</p>}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">

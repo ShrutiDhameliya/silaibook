@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { requireMembership } from "@/lib/auth";
 import { listMeasurements } from "@/lib/measurements/data";
+import { paiseToDb } from "@/lib/money";
 import { getOrder } from "@/lib/orders/data";
 import { todayInIndia } from "@/lib/orders/status";
 import { UUID_RE } from "@/lib/orders/upload-rules";
@@ -57,7 +58,8 @@ async function Gate({ params }: Pick<Props, "params">) {
         measurementId: order.measurement?.id ?? null,
         notes: order.notes ?? "",
         dueDate: order.dueDate,
-        total: order.owner?.total === null || order.owner?.total === undefined ? "" : String(order.owner.total),
+        trialDate: order.trialDate,
+        total: order.owner?.totalPaise == null ? "" : paiseToDb(order.owner.totalPaise),
       }}
       media={[
         ...order.photos.map((p) => ({ id: p.id, type: p.type, url: p.url })),

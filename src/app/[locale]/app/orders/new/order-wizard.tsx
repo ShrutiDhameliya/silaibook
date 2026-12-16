@@ -24,7 +24,7 @@ import { MoneyStep } from "./money-step";
 
 const STEPS = ["customer", "garment", "design", "money"] as const;
 // Which step shows a server field error.
-const STEP_OF: Record<string, number> = { customerId: 0, garment: 1, measurementId: 1, media: 2, notes: 2, dueDate: 3, total: 3, advance: 3, method: 3 };
+const STEP_OF: Record<string, number> = { customerId: 0, garment: 1, measurementId: 1, media: 2, notes: 2, dueDate: 3, trialDate: 3, total: 3, advance: 3, method: 3 };
 
 // Owner only (the page checks can(role, "order.create")). Four steps; files
 // upload as soon as they are picked, so "Create order" is a single call.
@@ -41,6 +41,7 @@ export function OrderWizard({ boutiqueId, today }: { boutiqueId: string; today: 
   const [measurementId, setMeasurementId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [dueDate, setDueDate] = useState(addDays(today, 7));
+  const [trialDate, setTrialDate] = useState("");
   const [total, setTotal] = useState("");
   const [advance, setAdvance] = useState("");
   const [method, setMethod] = useState<PaymentMethod | null>("cash");
@@ -114,6 +115,7 @@ export function OrderWizard({ boutiqueId, today }: { boutiqueId: string; today: 
       measurementId,
       notes,
       dueDate,
+      trialDate,
       total,
       advance,
       method: advance.trim() ? method : null,
@@ -176,6 +178,8 @@ export function OrderWizard({ boutiqueId, today }: { boutiqueId: string; today: 
           today={today}
           dueDate={dueDate}
           onDueDate={setDueDate}
+          trialDate={trialDate}
+          onTrialDate={setTrialDate}
           total={total}
           onTotal={setTotal}
           advance={advance}
