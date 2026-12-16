@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
-import { SLUG_ENGLISH_HINT, slugify } from "@/lib/validation/boutique";
+import { SLUG_ENGLISH_HINT, needsEnglishSlugHint, slugify } from "@/lib/validation/boutique";
 import { createBoutique, type OnboardingState } from "./actions";
 
 const input =
@@ -16,8 +16,8 @@ export function OnboardingForm() {
   const [name, setName] = useState(state.values?.name ?? "");
   const [slug, setSlug] = useState(state.values?.slug ?? "");
   const [slugEdited, setSlugEdited] = useState(false);
-  // Name typed (e.g. in Gujarati or Hindi) but no link could be made from it.
-  const needsEnglishSlug = name.trim() !== "" && slug.trim() === "";
+  // Name has no a-z letters (e.g. Gujarati, Hindi or digits) and the link is not valid yet.
+  const needsEnglishSlug = needsEnglishSlugHint(name, slug);
 
   return (
     <form action={action} className="mt-6 space-y-4" noValidate>

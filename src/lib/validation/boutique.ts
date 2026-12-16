@@ -26,6 +26,16 @@ export const createBoutiqueSchema = z.object({
 
 export type CreateBoutiqueInput = z.infer<typeof createBoutiqueSchema>;
 
+// Onboarding hint rule (Phase 2 plan): show "Type your link in English letters"
+// when the shop name has text but no a-z letters (e.g. Gujarati, Hindi or only
+// digits), and the link is not valid yet. NFKD so "Café" counts as having letters.
+export function needsEnglishSlugHint(name: string, slug: string): boolean {
+  const n = name.trim();
+  if (n === "") return false;
+  if (/[a-z]/i.test(n.normalize("NFKD"))) return false;
+  return !SLUG_PATTERN.test(slug.trim().toLowerCase());
+}
+
 export function slugify(name: string): string {
   return name
     .toLowerCase()

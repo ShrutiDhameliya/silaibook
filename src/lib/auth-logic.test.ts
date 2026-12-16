@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { safeNext } from "./safe-next";
-import { SLUG_ENGLISH_HINT, createBoutiqueSchema, slugify } from "./validation/boutique";
+import { SLUG_ENGLISH_HINT, createBoutiqueSchema, needsEnglishSlugHint, slugify } from "./validation/boutique";
 import { navFor } from "../app/[locale]/app/nav";
 import en from "../../messages/en.json";
 
@@ -52,6 +52,28 @@ describe("createBoutiqueSchema", () => {
     const s = slugify("Rani's Boutique & Tailors, Surat!");
     expect(s).toBe("rani-s-boutique-tailors-surat");
     expect(createBoutiqueSchema.safeParse({ name: "x", slug: s }).success).toBe(true);
+  });
+});
+
+describe("needsEnglishSlugHint (onboarding hint rule)", () => {
+  it.each([
+    ["રાની બુટિક", "", true],
+    ["रानी बुटीक", "", true],
+    ["123", "123", false], // digits make a valid link, so no hint
+    ["12", "12", true], // no a-z and the link is too short
+    ["રાની 2", "2", true],
+    ["રાની બુટિક", "rani-boutique", false], // a valid English link was typed
+  ])("name %j, link %j -> %s", (name, slug, expected) => {
+    expect(needsEnglishSlugHint(name, slug)).toBe(expected);
+  });
+  it.each([
+    ["", ""],
+    ["   ", ""],
+    ["Rani Boutique", ""],
+    ["Café", ""], // é counts as a letter after NFKD
+    ["રાની Boutique", ""],
+  ])("no hint for name %j", (name, slug) => {
+    expect(needsEnglishSlugHint(name, slug)).toBe(false);
   });
 });
 
