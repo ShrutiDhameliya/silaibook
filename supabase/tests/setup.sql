@@ -1,9 +1,15 @@
 -- Local test stub of what Supabase provides. NOT a migration. Never run on a real project.
 -- Mimics Supabase defaults: roles, auth.uid(), default grants, and a minimal storage schema.
 
-create role anon nologin;
-create role authenticated nologin;
-create role service_role nologin bypassrls;
+-- Roles belong to the whole cluster, so on a real server that already has them
+-- (a second test database) they must not be created again.
+do $$
+begin
+  if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+  if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+  if not exists (select from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
+end
+$$;
 
 create schema auth;
 create table auth.users (id uuid primary key default gen_random_uuid(), email text);

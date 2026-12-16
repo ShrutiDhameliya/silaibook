@@ -9,7 +9,9 @@
         "lint": "eslint",
         "typecheck": "next typegen && tsc --noEmit",
         "test": "vitest run",
-        "test:db": "vitest run supabase/tests"
+        "test:db": "vitest run supabase/tests",
+        "test:pg17": "vitest run --config vitest.pg17.config.mts",
+        "test:race": "vitest run --config vitest.pg17.config.mts supabase/race"
     },
     "dependencies": {
         "@hookform/resolvers": "^7.0.20",
@@ -34,11 +36,14 @@
         "@electric-sql/pglite": "^0.6.3",
         "@tailwindcss/turbopack": "4.3.3",
         "@types/node": "^24.19.5",
+        "@types/pg": "8.23.1",
         "@types/qrcode": "^1.5.6",
         "@types/react": "^19",
         "@types/react-dom": "^19",
+        "embedded-postgres": "17.12.0-beta.19",
         "eslint": "^10",
         "eslint-config-next": "16.5.1",
+        "pg": "8.23.1",
         "tailwindcss": "4.3.3",
         "typescript": "6.0",
         "vitest": "^5.1.2"

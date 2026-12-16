@@ -188,7 +188,11 @@ describe('staff', () => {
     const { id } = await newOrder();
     expect(await rows(staff, `update public.orders set design_notes = 'x' where id = $1 returning id`, [id])).toEqual([]);
     expect(await rows(staff, `update public.boutiques set name = 'Hacked' where id = $1 returning id`, [A])).toEqual([]);
-    expect(await rows(staff, `update public.appointments set status = 'accepted' where id = $1 returning id`, [apptA])).toEqual([]);
+    // 0011 revoked the direct UPDATE grant on appointments (owners use
+    // set_appointment_status / reschedule_appointment), so this is now refused
+    // outright instead of matching zero rows.
+    await expect(rows(staff, `update public.appointments set status = 'accepted' where id = $1 returning id`, [apptA]))
+      .rejects.toThrow(/permission denied/);
   });
   it('cannot change status with a direct update', async () => {
     const { id } = await newOrder();
