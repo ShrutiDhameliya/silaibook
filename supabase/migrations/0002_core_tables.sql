@@ -28,6 +28,38 @@ create table public.members (
 );
 create unique index members_one_owner_per_boutique on public.members (boutique_id) where role = 'owner';
 
+-- Membership helpers (moved here from 0001: SQL function bodies are validated at creation, so members must exist first). SECURITY DEFINER so policies on `members` do not recurse.
+create or replace function app.is_member(b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.members m
+    where m.boutique_id = b and m.user_id = (select auth.uid())
+  );
+$$;
+
+create or replace function app.is_owner(b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.members m
+    where m.boutique_id = b and m.user_id = (select auth.uid()) and m.role = 'owner'
+  );
+$$;
+
+revoke all on function app.is_member(uuid) from public;
+revoke all on function app.is_owner(uuid) from public;
+grant execute on function app.is_member(uuid) to authenticated, service_role;
+grant execute on function app.is_owner(uuid) to authenticated, service_role;
+
 create table public.customers (
   id uuid primary key default gen_random_uuid(),
   boutique_id uuid not null references public.boutiques (id) on delete cascade,
