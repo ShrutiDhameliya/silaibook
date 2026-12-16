@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import en from "../../../messages/en.json";
-import { createOrderSchema, parseMoney, responseSchema, updateOrderSchema } from "./schema";
+import { createOrderSchema, responseSchema, updateOrderSchema } from "./schema";
 import { addDays, dateOnly, todayInIndia, workStarted } from "./status";
 
 const B = "11111111-1111-4111-8111-111111111111";
@@ -27,20 +27,10 @@ const issues = (v: unknown, today = TODAY) => {
   return r.success ? [] : r.error.issues.map((i) => `${i.path.join(".")}:${i.message}`);
 };
 
-describe("parseMoney", () => {
-  it.each([
-    ["1500", 1500],
-    ["1,500", 1500],
-    ["₹ 1,500.50", 1500.5],
-    ["", null],
-  ])("%j -> %j", (input, out) => expect(parseMoney(input)).toBe(out));
-  it.each(["15.555", "-5", "abc", "12345678"])("%j is invalid", (input) => expect(parseMoney(input)).toBeNaN());
-});
-
 describe("createOrderSchema", () => {
   it("accepts the minimum: customer, garment, one photo, due date, total", () => {
     const r = createOrderSchema(TODAY).parse(base);
-    expect(r).toMatchObject({ total: 1500, advance: 0, dueDate: "2026-12-23", measurementId: null });
+    expect(r).toMatchObject({ total: 150000, advance: 0, dueDate: "2026-12-23", trialDate: null, measurementId: null });
   });
   it("accepts a due date of today and an advance with a method", () => {
     expect(issues({ ...base, dueDate: TODAY, advance: "500", method: "upi" })).toEqual([]);
@@ -59,6 +49,9 @@ describe("createOrderSchema", () => {
     [{ customerId: "x" }, "customerId:invalidReference"],
     [{ garment: "saree" }, "garment:garmentInvalid"],
     [{ notes: "x".repeat(4001) }, "notes:designNotesTooLong"],
+    [{ trialDate: "2026-12-15" }, "trialDate:trialDatePast"],
+    [{ trialDate: "2026-12-24" }, "trialDate:trialAfterDue"],
+    [{ trialDate: "16/12/2026" }, "trialDate:dateInvalid"],
   ])("%j -> %s", (patch, expected) => {
     expect(issues({ ...base, ...patch })).toContain(expected);
   });
@@ -72,8 +65,8 @@ describe("createOrderSchema", () => {
 describe("updateOrderSchema", () => {
   const upd = { garment: "kurti", measurementId: null, notes: "x", dueDate: "2026-12-10", total: "900" };
   it("allows an unchanged past due date, refuses a new past one", () => {
-    expect(updateOrderSchema(TODAY, "2026-12-10").safeParse(upd).success).toBe(true);
-    expect(updateOrderSchema(TODAY, "2026-12-20").safeParse(upd).success).toBe(false);
+    expect(updateOrderSchema(TODAY, { dueDate: "2026-12-10", trialDate: null }).safeParse({ ...upd, trialDate: "" }).success).toBe(true);
+    expect(updateOrderSchema(TODAY, { dueDate: "2026-12-20", trialDate: null }).safeParse({ ...upd, trialDate: "" }).success).toBe(false);
   });
 });
 

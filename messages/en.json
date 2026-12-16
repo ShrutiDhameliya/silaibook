@@ -82,7 +82,14 @@
     "uploadFailed": "Upload failed. Check your connection and try again.",
     "imageUnreadable": "This photo could not be read. Try a JPG or PNG.",
     "responseNoteRequired": "Tell the shop what to change.",
-    "responseNoteTooLong": "Use 1000 characters or fewer."
+    "responseNoteTooLong": "Use 1000 characters or fewer.",
+    "dateInvalid": "Enter a valid date.",
+    "trialDatePast": "The trial date cannot be in the past.",
+    "trialAfterDue": "The trial date must be on or before the due date.",
+    "amountRequired": "Enter the amount received.",
+    "paymentInFuture": "The time cannot be in the future.",
+    "upiIdInvalid": "Enter a UPI ID like shopname@okaxis.",
+    "capacityInvalid": "Enter a number from 1 to 200."
   },
   "App": {
     "navLabel": "Main",
@@ -221,7 +228,10 @@
     "delivered": "Delivered"
   },
   "WhatsApp": {
-    "designLink": "Hello from {shop}. Please check your {garment} design and confirm it here: {link}"
+    "designLink": "Hello from {shop}. Please check your {garment} design and confirm it here: {link}",
+    "readyWithUpi": "Hello from {shop}. Your {garment} (order #{number}) is ready. Balance: {balance}. Pay by UPI to {upiId}, or open this link and tap Pay: {link}",
+    "readyPayAtShop": "Hello from {shop}. Your {garment} (order #{number}) is ready. Balance: {balance}, to pay at the shop. Details: {link}",
+    "readyPaid": "Hello from {shop}. Your {garment} (order #{number}) is ready and fully paid. Details: {link}"
   },
   "Orders": {
     "title": "Orders",
@@ -343,7 +353,13 @@
       "invalid": "Please check the details.",
       "duplicate": "This order was already saved. Open the orders list.",
       "generic": "Could not save. Please try again."
-    }
+    },
+    "statusTitle": "Status",
+    "readyTitle": "Tell the customer it is ready",
+    "sendReady": "Send ready message on WhatsApp",
+    "trialOn": "Trial {date}",
+    "trialDate": "Trial date (optional)",
+    "trialDateHint": "Shown on the calendar. Leave empty if there is no trial."
   },
   "OrderLink": {
     "fromShop": "From {shop}",
@@ -372,6 +388,143 @@
       "invalidLink": "This link is not available. Please contact the shop.",
       "limited": "Too many attempts. Please wait a few minutes and try again.",
       "generic": "Could not send. Please try again."
+    },
+    "payTitle": "Payment",
+    "balanceDue": "Balance due: {amount}",
+    "pay": "Pay {amount} with UPI",
+    "payAtShop": "Please pay {amount} at the shop.",
+    "paidInFull": "Fully paid. Thank you!",
+    "payNote": "After you pay, the shop marks it received. It may take a little while to show here."
+  },
+  "StatusActions": {
+    "waitingForCustomer": "Waiting for the customer to confirm the design. Send the customer link.",
+    "deliveredFinal": "Delivered. No further steps.",
+    "backToStitching": "Back to stitching (alterations)",
+    "moveTo": {
+      "cutting": "Start cutting",
+      "stitching": "Start stitching",
+      "trial": "Ready for trial",
+      "ready": "Mark ready",
+      "delivered": "Mark delivered"
+    },
+    "designNotConfirmed": "Cutting is locked until the customer confirms design version {version}.",
+    "deliverWithBalanceTitle": "Balance due",
+    "deliverWithBalanceBody": "{amount} is still due on this order. Mark it delivered anyway?",
+    "deliverAnyway": "Mark delivered",
+    "cancel": "Cancel",
+    "errors": {
+      "forbidden": "You cannot change this order.",
+      "notFound": "This order no longer exists.",
+      "designNotConfirmed": "The current design is not confirmed yet.",
+      "staleStatus": "Someone changed this order a moment ago. The page has been updated.",
+      "generic": "Could not change the status. Please try again."
     }
+  },
+  "Timeline": {
+    "steps": "Status steps",
+    "notReached": "Not yet",
+    "history": "History",
+    "actor": {
+      "owner": "Owner",
+      "staff": "Staff",
+      "customer": "Customer",
+      "design_changed": "Design changed",
+      "former_member": "Former member"
+    }
+  },
+  "Board": {
+    "label": "Order board",
+    "swipeHint": "Swipe sideways to see every status.",
+    "emptyColumn": "No orders here.",
+    "balanceDue": "Due {amount}",
+    "viewLabel": "View",
+    "viewList": "List",
+    "viewBoard": "Board"
+  },
+  "Payments": {
+    "title": "Payments",
+    "total": "Total",
+    "paid": "Paid",
+    "balance": "Balance",
+    "overpaid": "Overpaid by {amount}.",
+    "noPayments": "No payments yet.",
+    "kind": {
+      "advance": "Advance",
+      "payment": "Payment"
+    },
+    "void": "Void",
+    "voidTitle": "Void this payment?",
+    "voidBody": "{payment} will stay in the list, greyed out, and will no longer count. Use this only for a payment entered by mistake. It cannot be undone.",
+    "voidConfirm": "Void payment",
+    "voidedAt": "voided {date}",
+    "record": "Mark received",
+    "recordTitle": "Mark money received",
+    "amount": "Amount (₹)",
+    "receivedAt": "Received at",
+    "receivedAtHint": "Leave empty for now.",
+    "method": "Paid by",
+    "overpayWarning": "This is more than the balance of {balance}.",
+    "overpayConfirm": "Yes, the customer paid more than the balance",
+    "cannotSee": "SilaiBook cannot see whether money arrived. Check your UPI app or the cash, then tap Mark received.",
+    "saved": "Payment saved.",
+    "cancel": "Cancel",
+    "save": "Save payment",
+    "saving": "Saving…",
+    "deliveredBalanceDue": "Delivered, {amount} due",
+    "errors": {
+      "forbidden": "Only the shop owner can do this.",
+      "notFound": "This order or payment no longer exists.",
+      "needsOverpayConfirm": "This is more than the balance of {balance}. Tick the box to record it anyway.",
+      "alreadyVoided": "This payment is already voided.",
+      "invalid": "Please check the amount and the time.",
+      "generic": "Could not save. Please try again."
+    }
+  },
+  "Upi": {
+    "title": "Collect by UPI",
+    "noUpi": "Add your shop's UPI ID in Settings to show a payment link and QR code.",
+    "openSettings": "Open settings",
+    "nothingDue": "Nothing is due.",
+    "amount": "Balance {amount}",
+    "qrAlt": "UPI QR code for {amount}",
+    "scan": "Scan with any UPI app",
+    "open": "Open UPI app",
+    "upiId": "UPI ID",
+    "copy": "Copy",
+    "copied": "Copied",
+    "personalIdNote": "Some UPI apps do not accept a prefilled amount for personal UPI IDs. Then the customer can pay {amount} to the UPI ID above.",
+    "cannotSee": "SilaiBook cannot see whether money arrived. When you see it in your UPI app, tap Mark received."
+  },
+  "Settings": {
+    "title": "Settings",
+    "intro": "More settings come later.",
+    "upiId": "Shop UPI ID",
+    "upiIdHint": "For example shopname@okaxis. Customers pay to this ID.",
+    "dailyCapacity": "Deliveries per day",
+    "dailyCapacityHint": "The calendar warns when a day has more deliveries than this.",
+    "locale": "Language of customer messages",
+    "saved": "Saved.",
+    "loadError": "We could not load settings. Please try again.",
+    "errors": {
+      "forbidden": "Only the shop owner can do this.",
+      "generic": "Could not save. Please try again."
+    }
+  },
+  "Calendar": {
+    "title": "Calendar",
+    "intro": "Deliveries due per day against your daily capacity, and trials.",
+    "prev": "Earlier",
+    "next": "Later",
+    "thisWeek": "This week",
+    "overdue": "Overdue",
+    "overdueHint": "Due before today and not delivered.",
+    "deliveries": "Deliveries",
+    "trials": "Trials",
+    "capacity": "{count} of {capacity}",
+    "overCapacity": "Over capacity",
+    "today": "Today",
+    "dayEmpty": "Nothing planned.",
+    "loadError": "We could not load the calendar. Please try again.",
+    "overCapacityWarning": "That day would have {count} deliveries; your daily capacity is {capacity}. You can still save."
   }
 }

@@ -1,4 +1,6 @@
-// The customer page receives only PublicOrder. These tests feed the mapper and
+// The customer page receives only PublicOrder. Phase 4 (deliberate change):
+// when the order is READY it may also show the balance and the UPI link,
+// nothing else about money. These tests feed the mapper and
 // the loader a full get_order_for_link result (plus extra fields a future
 // migration might add) and check nothing private gets through.
 import { describe, expect, it } from "vitest";
@@ -62,6 +64,28 @@ describe("toPublicOrder", () => {
   });
 });
 
+describe("payment block (Phase 4): only when ready, only balance and UPI link", () => {
+  const LINK = "upi://pay?pa=shopa@okaxis&pn=Shop%20A&am=1000.00&tn=Order%20%2323&cu=INR";
+  it("not ready: no payment key, even if the function sent one", () => {
+    const p = toPublicOrder({ ...raw, status: "trial", payment: { balance: "1000.00", upi_link: LINK } }, TOKEN)!;
+    expect("payment" in p).toBe(false);
+  });
+  it("ready: balance in paise and the link, nothing else", () => {
+    const p = toPublicOrder({ ...raw, status: "ready", payment: { balance: "1000.00", upi_link: LINK, total: "1500.00", payments: [{ amount: 500 }] } }, TOKEN)!;
+    expect(p.payment).toEqual({ balancePaise: 100000, upiLink: LINK });
+    const text = JSON.stringify(p);
+    for (const s of ["1500", '"total"', '"payments"', "Rani Patel", "9876543210", ORDER, BOUTIQUE]) expect(text, s).not.toContain(s);
+  });
+  it("ready without a UPI ID, or a malformed link: balance only", () => {
+    expect(toPublicOrder({ ...raw, status: "ready", payment: { balance: "700.00", upi_link: null } }, TOKEN)!.payment).toEqual({ balancePaise: 70000, upiLink: null });
+    expect(toPublicOrder({ ...raw, status: "ready", payment: { balance: "700.00", upi_link: "javascript:alert(1)" } }, TOKEN)!.payment).toEqual({
+      balancePaise: 70000,
+      upiLink: null,
+    });
+    expect(toPublicOrder({ ...raw, status: "ready", payment: { balance: "700.00", upi_link: "upi://pay?pa=x@y\n<script>" } }, TOKEN)!.payment!.upiLink).toBeNull();
+  });
+});
+
 function deps(over: Partial<LinkDeps> = {}) {
   const calls: string[] = [];
   const d: LinkDeps = {
@@ -96,7 +120,7 @@ describe("loadOrderForLink", () => {
   it("valid: rate limit first, then the database, then the mapper", async () => {
     const { d, calls } = deps();
     const p = await loadOrderForLink(TOKEN, new Headers({ "x-forwarded-for": "6.6.6.6" }), d);
-    expect(calls).toEqual(["hit:linkView", "rpc:get_order_for_link"]);
+    expect(calls).toEqual(["hit:linkView", "rpc:get_order_for_link_v2"]);
     expect(JSON.stringify(p)).not.toContain(PHOTO);
   });
 });

@@ -13,9 +13,18 @@ const OWNER_ONLY = [
   "order.viewAmounts",
   "order.share",
   "shop.editLocale",
+  "shop.editSettings",
+  "payment.record",
+  "payment.void",
 ] as const;
 
-export type Permission = (typeof OWNER_ONLY)[number] | "customer.view" | "measurement.view" | "order.view";
+export type Permission =
+  | (typeof OWNER_ONLY)[number]
+  | "customer.view"
+  | "measurement.view"
+  | "order.view"
+  | "order.updateStatus"
+  | "calendar.view";
 
 export function can(role: Role, permission: Permission): boolean {
   if (role === "owner") return true;

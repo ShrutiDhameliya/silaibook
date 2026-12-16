@@ -6,7 +6,11 @@ import { getFormatter, getTranslations } from "next-intl/server";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { isGarment } from "@/lib/measurements/garments";
 import { loadOrderForLink } from "@/lib/order-link/data";
-import { dateOnly } from "@/lib/orders/status";
+import { getLocale } from "next-intl/server";
+import { linkButtonClass } from "@/components/form-styles";
+import { formatPaise } from "@/lib/money";
+import { STATUSES, dateOnly } from "@/lib/orders/status";
+import { cn } from "@/lib/utils";
 import { StatusBadge } from "../../app/orders/status-badge";
 import { RespondForm } from "./respond-form";
 
@@ -48,6 +52,7 @@ async function Content({ params }: { params: PageProps<"/[locale]/o/[token]">["p
   const g = await getTranslations("Garments");
   const s = await getTranslations("Status");
   const format = await getFormatter();
+  const locale = await getLocale();
   const when = (iso: string) => format.dateTime(new Date(iso), { dateStyle: "medium", timeStyle: "short" });
   const garment = isGarment(order.garment) ? g(order.garment) : order.garment;
 
@@ -60,7 +65,48 @@ async function Content({ params }: { params: PageProps<"/[locale]/o/[token]">["p
           <StatusBadge status={order.status} />
         </div>
         <p className="text-sm text-muted-foreground">{t("dueDate", { date: format.dateTime(dateOnly(order.dueDate), { dateStyle: "medium" }) })}</p>
+        <ol className="grid grid-cols-1 gap-1 pt-2 sm:grid-cols-7" aria-label={t("timeline")}>
+          {STATUSES.map((st, i) => {
+            const current = STATUSES.indexOf(order.status);
+            return (
+              <li
+                key={st}
+                aria-current={i === current ? "step" : undefined}
+                className={cn(
+                  "rounded-lg border px-2 py-1.5 text-sm",
+                  i === current && "border-primary bg-primary text-primary-foreground",
+                  i < current && "bg-accent",
+                  i > current && "text-muted-foreground",
+                )}
+              >
+                {i < current ? "✓ " : ""}
+                {s(st)}
+              </li>
+            );
+          })}
+        </ol>
       </section>
+
+      {order.payment && (
+        <section className="space-y-3 rounded-xl border bg-card p-4">
+          <h2 className="text-lg">{t("payTitle")}</h2>
+          {order.payment.balancePaise <= 0 ? (
+            <p className="rounded-lg bg-accent p-3">{t("paidInFull")}</p>
+          ) : (
+            <>
+              <p className="text-lg font-medium tabular-nums">{t("balanceDue", { amount: formatPaise(order.payment.balancePaise, locale) })}</p>
+              {order.payment.upiLink ? (
+                <a href={order.payment.upiLink} className={cn(linkButtonClass, "w-full bg-primary text-primary-foreground hover:bg-primary/80 sm:w-auto")}>
+                  {t("pay", { amount: formatPaise(order.payment.balancePaise, locale) })}
+                </a>
+              ) : (
+                <p>{t("payAtShop", { amount: formatPaise(order.payment.balancePaise, locale) })}</p>
+              )}
+              <p className="text-sm text-muted-foreground">{t("payNote")}</p>
+            </>
+          )}
+        </section>
+      )}
 
       <section className="space-y-3 rounded-xl border bg-card p-4">
         <h2 className="text-lg">{t("design")} · {t("version", { version: order.designVersion })}</h2>

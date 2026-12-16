@@ -11,6 +11,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // The SQL suites boot PGlite and apply every migration in beforeAll; under a
+    // busy CPU that can exceed the 10s default and skip the whole suite.
+    hookTimeout: 60_000,
     server: {
       deps: {
         // next-intl's ESM imports "next/server" without an extension, which plain

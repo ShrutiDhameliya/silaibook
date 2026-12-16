@@ -12,8 +12,11 @@ const ownerOnly: Permission[] = [
   "order.viewAmounts",
   "order.share",
   "shop.editLocale",
+  "shop.editSettings",
+  "payment.record",
+  "payment.void",
 ];
-const everyone: Permission[] = ["customer.view", "measurement.view", "order.view"];
+const everyone: Permission[] = ["customer.view", "measurement.view", "order.view", "order.updateStatus", "calendar.view"];
 
 describe("role rules", () => {
   it.each(ownerOnly)("owner may %s, staff may not", (p) => {
