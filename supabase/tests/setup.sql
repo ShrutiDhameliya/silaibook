@@ -49,3 +49,7 @@ begin
 end;
 $$;
 grant usage on schema storage to anon, authenticated, service_role;
+-- Like Supabase: the Storage API records size and mimetype in metadata, and the
+-- API roles have table grants on storage.objects (RLS decides per row).
+alter table storage.objects add column metadata jsonb;
+grant select, insert, update, delete on storage.objects to anon, authenticated, service_role;

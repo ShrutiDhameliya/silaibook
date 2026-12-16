@@ -76,6 +76,20 @@ Private buckets `order-media` and `booking-photos`. Path: `{boutique_id}/{order_
 - Server actions: `await io()`, `getMembership()`, `can()`, Zod, then the database. They return message keys only.
 - Vitest aliases `server-only` to a stub (`src/test/server-only-stub.ts`) so server modules can be unit-tested.
 
+## Orders, uploads, customer link (Phase 3)
+- Approved: `boutiques.locale` (en/hi/gu, default gu) is the language of customer messages; customer links stop working 30 days after delivery; the customer page shows the shop name only (no customer name); owner edits garment, measurement, notes, due date, total and media; `SITE_URL` is required in production (`src/instrumentation.ts` refuses to start), localhost in development only.
+- Migration `0009_orders_phase3.sql`. It REPLACES two objects from earlier migrations (files untouched): the storage policy `order_media_insert` (now checks the whole path `{boutique}/{order}/{uuid}.{ext}`) and `app.order_media_bump()` (skips the version bump only inside `create_order`, so new orders start at version 1).
+- `create_order`, `update_order`, `add_order_media`, `remove_order_media`: SECURITY INVOKER, owner only, one transaction each. The browser picks the order id (`grant insert (id)`) so files can be uploaded before the order exists. At least one photo; at most 10 photos and 1 voice note; the last photo cannot be removed.
+- Uploads go from the browser straight to the private bucket with the owner's session. Photos are re-encoded to JPEG (max 1600px) in the browser, which also strips EXIF/GPS. Limits: photos 10 MB, voice 5 MB (bucket limit 10 MB; per-type limits checked by `app.check_order_media` from the size and type Storage records). Files uploaded for an order that was never created stay in Storage: Phase 7 cleanup job.
+- Inside the app, media are shown with signed URLs (1 hour). `next/image` is not used for private media (its optimiser would cache them).
+- Staff never receive amounts, phones or link tokens: `src/lib/orders/data.ts` puts them under `owner`, which does not exist for staff, and never queries `order_amounts`, `payments`, `order_tokens`, `customer_contacts` or `boutiques` for staff (`src/lib/orders/data.test.ts`).
+- Customer link `/o/[token]`: token format check, then rate limit, then `get_order_for_link` (service role only) through `src/lib/order-link`. The page receives only `PublicOrder` (no ids, paths, customer, phone, amounts, voice). Photos load from `/o/[token]/media/[n]`: the server signs the path for 60 seconds and streams the image, because a Supabase signed URL contains the storage path (boutique and order ids). Wrong, expired and rate-limited links show the same generic page. Headers on `/o/*`: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`.
+- Design response: `respond_to_design_version(token, version, response, note)` (service role only) locks the order and refuses a version that is not current (`SB409`), then calls `respond_to_design`. The customer action has no session; it checks the token, Zod, and rate limits per IP and per link. Returns message keys.
+- Service role key: only `src/lib/supabase/admin.ts` (imports `server-only`), used by `src/lib/order-link`, `src/lib/rate-limit.ts` and the media route. The build output is scanned for `sb_secret_` (count only).
+- Rate limiting (`src/lib/rate-limit.ts`): Postgres fixed window (`app.rate_limits`, `rate_limit_hit`, service role only), shared by all server instances; keys are SHA-256 hashes (no IPs or tokens stored); fails closed. Limits: link view 60/10 min per IP, link photos 300/10 min per IP, responses 10/10 min per IP and 5/hour per link. The client IP comes only from the header the host sets: `x-vercel-forwarded-for` on Vercel, `x-real-ip` elsewhere (the reverse proxy must set it), or `RATE_LIMIT_IP_HEADER`. `X-Forwarded-For` is never read. Without that header (local dev) all clients share one "unknown" bucket.
+- WhatsApp: `wa.me/<digits>?text=...`, message built on the server in `boutiques.locale`; without a phone the owner picks the contact.
+- Server Actions for customers (`src/lib/order-link/actions.ts`) are the only actions without a session; every other action re-checks session and role with `can()`.
+
 ## Local testing
 Docker and the Supabase CLI were not usable in the first build sandbox. SQL tests use PGlite through Vitest, with a stub of Supabase's `auth`, roles and `storage` schemas (`supabase/tests/setup.sql`). Run `npm test`.
 
@@ -94,6 +108,9 @@ Docker and the Supabase CLI were not usable in the first build sandbox. SQL test
 - Phase 2 (`supabase/tests/customers.test.ts`): `create_customer`/`update_customer` run as invoker, only `authenticated` may execute them; owner creates and edits in their own boutique; staff, users without a shop and other owners are refused; duplicate or invalid phone rolls back the whole call; adding, changing and removing a phone; owner deletes a customer with no orders and the phone and measurements go too; customers with orders are not deleted (RLS, and the foreign key when RLS is bypassed); staff and other owners delete nothing; measurements stay append-only and owner-only.
 - Phase 2 app logic: customer and measurement schemas, phone normalisation, search escaping, role rules, staff data layer never queries phones, onboarding hint rule, proxy composition, message files in sync.
 
+- Phase 3 (`supabase/tests/orders.test.ts`, 47 tests): only service_role can execute `get_order_for_link`, `respond_to_design_version`, `rate_limit_hit` (has_function_privilege); order functions run as the caller; `app.rate_limits` has RLS and no grants; bucket limits; `boutiques.locale`; the storage path policy (owner only, own boutique, exact path shape); `create_order` (atomic, version 1, token, history, amounts, advance; refuses staff, missing/oversize/wrong-type/foreign files, no photo, two voices, advance above total, past due date, another boutique's customer, another customer's measurement, reused id, 11 photos); `update_order`, `add_order_media`, `remove_order_media` (version bumps, confirmed back to created, last photo kept); `get_order_for_link` (allowed fields only, null for wrong tokens, 30-day expiry); `respond_to_design_version` (stale version, one response per version, new version after a design change); `rate_limit_hit` windows.
+- Phase 3 app logic: order and response schemas, upload rules and paths, image resize maths, role rules, staff order payload (no amounts, phones, tokens; signed URLs only), customer page data (no ids, paths, customer, phone, amounts, voice), rate-limit IP header and keys, wa.me links, SITE_URL startup check, `/o/*` headers in the proxy.
+
 ### Needs a real Supabase project (not verified)
 - Google OAuth end to end: provider setup, redirect URL allow list, PKCE code verifier cookie, `exchangeCodeForSession`.
 - Session cookies: names, chunking, refresh in `proxy.ts`, cache headers on refreshed responses, sign-out clearing cookies.
@@ -104,9 +121,10 @@ Docker and the Supabase CLI were not usable in the first build sandbox. SQL test
 - Realtime, extensions that Supabase preinstalls, and the Postgres major version: PGlite runs 19.0, a Supabase project usually runs an older major. Apply the migrations there once.
 - Partial Prerendering with a signed-in user: the streamed `/app` content must never be served to another user from a shared cache.
 - Phase 2: `create_customer`, `update_customer` and the customer delete through PostgREST (RPC exposure, error codes and constraint names in `error.message`); RLS with a real JWT; Unicode `ilike` search with the project's collation; a staff session's network responses contain no phone numbers (manual check).
+- Phase 3: the Storage API (bucket size and type limits, that `metadata.size` and `metadata.mimetype` are recorded as `app.check_order_media` expects, the path policy through the API, owner delete); signed URLs and their expiry; that `get_order_for_link`, `respond_to_design_version` and `rate_limit_hit` cannot be called with the publishable key through PostgREST; the custom error code `SB409` through PostgREST; MediaRecorder and photo decoding (HEIC) on real phones; that the `/o/*` headers survive on the host; the client IP header on the real host.
 
 ## Translations: needs native review
-Every Hindi and Gujarati string below was written by the AI assistant and **needs native review** before launch, especially garment and measurement terms (`Garments.*`, `Fields.*`). Regenerate this list when messages change.
+Every Hindi and Gujarati string below was written by the AI assistant and **needs native review** before launch, especially garment, measurement and status terms (`Garments.*`, `Fields.*`, `Status.*`) and the customer-facing texts (`OrderLink.*`, `WhatsApp.*`). Regenerate this list when messages change.
 
 | Key | English | Hindi (needs native review) | Gujarati (needs native review) |
 | --- | --- | --- | --- |
@@ -162,6 +180,25 @@ Every Hindi and Gujarati string below was written by the AI assistant and **need
 | `Validation.customLabelRequired` | Enter a name for this measurement. | इस नाप का नाम लिखें। | આ માપનું નામ લખો. |
 | `Validation.customLabelTooLong` | Use 40 characters or fewer. | ज़्यादा से ज़्यादा 40 अक्षर लिखें। | વધુમાં વધુ 40 અક્ષર લખો. |
 | `Validation.customTooMany` | Use up to 15 measurements. | ज़्यादा से ज़्यादा 15 नाप लिखें। | વધુમાં વધુ 15 માપ લખો. |
+| `Validation.invalidReference` | Something went wrong. Reload the page and try again. | कुछ गड़बड़ हो गई। पेज फिर से लोड करें और दोबारा कोशिश करें। | કંઈક ખોટું થયું. પેજ ફરી લોડ કરો અને ફરી પ્રયાસ કરો. |
+| `Validation.customerRequired` | Choose or add a customer. | ग्राहक चुनें या नया जोड़ें। | ગ્રાહક પસંદ કરો અથવા નવો ઉમેરો. |
+| `Validation.totalRequired` | Enter the total. | कुल रकम लिखें। | કુલ રકમ લખો. |
+| `Validation.moneyInvalid` | Enter an amount in rupees, for example 1500. | रुपये में रकम लिखें, जैसे 1500. | રૂપિયામાં રકમ લખો, જેમ કે 1500. |
+| `Validation.dueDateRequired` | Choose a due date. | डिलीवरी की तारीख चुनें। | ડિલિવરીની તારીખ પસંદ કરો. |
+| `Validation.dueDatePast` | The due date cannot be in the past. | डिलीवरी की तारीख बीते दिन की नहीं हो सकती। | ડિલિવરીની તારીખ ભૂતકાળની ન હોઈ શકે. |
+| `Validation.advanceTooHigh` | The advance cannot be more than the total. | एडवांस कुल रकम से ज़्यादा नहीं हो सकता। | એડવાન્સ કુલ રકમથી વધુ ન હોઈ શકે. |
+| `Validation.methodRequired` | Choose how the advance was paid. | एडवांस कैसे दिया गया, चुनें। | એડવાન્સ કેવી રીતે આપ્યું તે પસંદ કરો. |
+| `Validation.photoRequired` | Add at least one photo. | कम से कम एक फ़ोटो जोड़ें। | ઓછામાં ઓછો એક ફોટો ઉમેરો. |
+| `Validation.tooManyPhotos` | Use up to 10 photos. | ज़्यादा से ज़्यादा 10 फ़ोटो। | વધુમાં વધુ 10 ફોટા. |
+| `Validation.oneVoiceOnly` | Only one voice note per order. | हर ऑर्डर में सिर्फ़ एक वॉइस नोट। | દરેક ઓર્ડરમાં ફક્ત એક વોઇસ નોટ. |
+| `Validation.designNotesTooLong` | Use 4000 characters or fewer. | ज़्यादा से ज़्यादा 4000 अक्षर लिखें। | વધુમાં વધુ 4000 અક્ષર લખો. |
+| `Validation.fileType` | This file type is not allowed. | यह फ़ाइल प्रकार मान्य नहीं है। | આ પ્રકારની ફાઇલ માન્ય નથી. |
+| `Validation.fileTooLarge` | This file is too large (photos 10 MB, voice 5 MB). | यह फ़ाइल बहुत बड़ी है (फ़ोटो 10 MB, आवाज़ 5 MB)। | આ ફાઇલ બહુ મોટી છે (ફોટા 10 MB, અવાજ 5 MB). |
+| `Validation.fileEmpty` | This file is empty. | यह फ़ाइल खाली है। | આ ફાઇલ ખાલી છે. |
+| `Validation.uploadFailed` | Upload failed. Check your connection and try again. | अपलोड नहीं हुआ। इंटरनेट जाँचें और फिर से कोशिश करें। | અપલોડ ન થયું. ઇન્ટરનેટ તપાસો અને ફરી પ્રયાસ કરો. |
+| `Validation.imageUnreadable` | This photo could not be read. Try a JPG or PNG. | यह फ़ोटो पढ़ी नहीं जा सकी। JPG या PNG आज़माएँ। | આ ફોટો વાંચી ન શકાયો. JPG અથવા PNG અજમાવો. |
+| `Validation.responseNoteRequired` | Tell the shop what to change. | दुकान को बताएँ कि क्या बदलना है। | દુકાનને જણાવો કે શું બદલવું છે. |
+| `Validation.responseNoteTooLong` | Use 1000 characters or fewer. | ज़्यादा से ज़्यादा 1000 अक्षर लिखें। | વધુમાં વધુ 1000 અક્ષર લખો. |
 | `App.navLabel` | Main | मुख्य | મુખ્ય |
 | `App.nav.today` | Today | आज | આજે |
 | `App.nav.orders` | Orders | ऑर्डर | ઓર્ડર |
@@ -269,4 +306,149 @@ Every Hindi and Gujarati string below was written by the AI assistant and **need
 | `Fields.bottom` | Bottom (mohri) | मोहरी | મોરી |
 | `Fields.collar` | Collar | कॉलर | કોલર |
 | `Fields.cuff` | Cuff | कफ़ | કફ |
+| `Status.created` | Created | बना | બન્યો |
+| `Status.confirmed` | Confirmed | पक्का | પાકો |
+| `Status.cutting` | Cutting | कटिंग | કટિંગ |
+| `Status.stitching` | Stitching | सिलाई | સિલાઈ |
+| `Status.trial` | Trial | ट्रायल | ટ્રાયલ |
+| `Status.ready` | Ready | तैयार | તૈયાર |
+| `Status.delivered` | Delivered | दे दिया | આપી દીધો |
+| `WhatsApp.designLink` | Hello from {shop}. Please check your {garment} design and confirm it here: {link} | नमस्ते, {shop} की ओर से। कृपया अपने {garment} का डिज़ाइन देखें और यहाँ पक्का करें: {link} | નમસ્તે, {shop} તરફથી. કૃપા કરીને તમારા {garment} ની ડિઝાઇન જુઓ અને અહીં પાકી કરો: {link} |
+| `Orders.title` | Orders | ऑर्डर | ઓર્ડર |
+| `Orders.new` | New order | नया ऑर्डर | નવો ઓર્ડર |
+| `Orders.searchLabel` | Search orders | ऑर्डर खोजें | ઓર્ડર શોધો |
+| `Orders.searchPlaceholder` | Customer name | ग्राहक का नाम | ગ્રાહકનું નામ |
+| `Orders.filterStatus` | Status | स्थिति | સ્થિતિ |
+| `Orders.filterDue` | Due date | डिलीवरी की तारीख | ડિલિવરીની તારીખ |
+| `Orders.filterGarment` | Garment | कपड़ा | કપડું |
+| `Orders.allStatuses` | All statuses | सभी स्थितियाँ | બધી સ્થિતિ |
+| `Orders.anyDue` | Any due date | कोई भी तारीख | કોઈ પણ તારીખ |
+| `Orders.dueFilter.overdue` | Overdue | देर हो चुकी | મોડું થયું |
+| `Orders.dueFilter.today` | Due today | आज देना है | આજે આપવાનો |
+| `Orders.dueFilter.week` | Next 7 days | अगले 7 दिन | આવતા 7 દિવસ |
+| `Orders.allGarments` | All garments | सभी कपड़े | બધા કપડાં |
+| `Orders.clearFilters` | Clear filters | फ़िल्टर हटाएँ | ફિલ્ટર કાઢો |
+| `Orders.empty` | No orders yet. | अभी कोई ऑर्डर नहीं है। | હજી કોઈ ઓર્ડર નથી. |
+| `Orders.emptyOwner` | Create your first order. It takes about a minute. | अपना पहला ऑर्डर बनाएँ। लगभग एक मिनट लगता है। | તમારો પહેલો ઓર્ડર બનાવો. લગભગ એક મિનિટ લાગે છે. |
+| `Orders.emptyStaff` | The owner has not created orders yet. | मालिक ने अभी कोई ऑर्डर नहीं बनाया है। | માલિકે હજી કોઈ ઓર્ડર બનાવ્યો નથી. |
+| `Orders.noResults` | No orders match these filters. | इन फ़िल्टर से कोई ऑर्डर नहीं मिला। | આ ફિલ્ટરથી કોઈ ઓર્ડર મળ્યો નથી. |
+| `Orders.limitNote` | Showing the first {count}. | पहले {count} दिखाए गए हैं। | પહેલા {count} બતાવ્યા છે. |
+| `Orders.overdue` | Overdue | देर हो चुकी | મોડું થયું |
+| `Orders.dueOn` | Due {date} | {date} को देना है | {date} એ આપવાનો |
+| `Orders.loadError` | We could not load orders. Check your connection and try again. | ऑर्डर लोड नहीं हो सके। अपना इंटरनेट जाँचें और फिर से कोशिश करें। | ઓર્ડર લોડ ન થઈ શક્યા. તમારું ઇન્ટરનેટ તપાસો અને ફરી પ્રયાસ કરો. |
+| `Orders.backToList` | Back to orders | ऑर्डर पर वापस | ઓર્ડર પર પાછા |
+| `Orders.notFoundTitle` | Order not found | ऑर्डर नहीं मिला | ઓર્ડર મળ્યો નથી |
+| `Orders.notFoundBody` | This order does not exist or you cannot see it. | यह ऑर्डर मौजूद नहीं है या आप इसे नहीं देख सकते। | આ ઓર્ડર નથી અથવા તમે તેને જોઈ શકતા નથી. |
+| `Orders.stepOf` | Step {step} of {total} | चरण {step} / {total} | પગલું {step} / {total} |
+| `Orders.steps.customer` | Customer | ग्राहक | ગ્રાહક |
+| `Orders.steps.garment` | Garment and measurement | कपड़ा और नाप | કપડું અને માપ |
+| `Orders.steps.design` | Design | डिज़ाइन | ડિઝાઇન |
+| `Orders.steps.money` | Date and money | तारीख और पैसे | તારીખ અને પૈસા |
+| `Orders.next` | Next | आगे | આગળ |
+| `Orders.back` | Back | पीछे | પાછળ |
+| `Orders.create` | Create order | ऑर्डर बनाएँ | ઓર્ડર બનાવો |
+| `Orders.creating` | Creating… | बन रहा है… | બની રહ્યો છે… |
+| `Orders.fixEarlierSteps` | Please fix these steps: | कृपया ये चरण ठीक करें: | કૃપા કરીને આ પગલાં સુધારો: |
+| `Orders.selectedCustomer` | Customer | ग्राहक | ગ્રાહક |
+| `Orders.change` | Change | बदलें | બદલો |
+| `Orders.newCustomer` | New customer | नया ग्राहक | નવો ગ્રાહક |
+| `Orders.addCustomer` | Add customer | ग्राहक जोड़ें | ગ્રાહક ઉમેરો |
+| `Orders.searchCustomer` | Find a customer | ग्राहक खोजें | ગ્રાહક શોધો |
+| `Orders.searchCustomerHint` | Name or phone number | नाम या फ़ोन नंबर | નામ અથવા ફોન નંબર |
+| `Orders.noCustomerMatches` | No customer found. | कोई ग्राहक नहीं मिला। | કોઈ ગ્રાહક મળ્યો નથી. |
+| `Orders.useLatest` | Use the latest measurement ({date}) | सबसे नया नाप इस्तेमाल करें ({date}) | છેલ્લું માપ વાપરો ({date}) |
+| `Orders.noLatest` | No {garment} measurement yet. | {garment} का अभी कोई नाप नहीं है। | {garment} નું હજી કોઈ માપ નથી. |
+| `Orders.takeNew` | Take a new measurement now | अभी नया नाप लें | હમણાં નવું માપ લો |
+| `Orders.noMeasurement` | No measurement | बिना नाप | માપ વગર |
+| `Orders.photoHint` | Add at least one photo. Photos are made smaller before upload. | कम से कम एक फ़ोटो जोड़ें। अपलोड से पहले फ़ोटो छोटी की जाती है। | ઓછામાં ઓછો એક ફોટો ઉમેરો. અપલોડ પહેલાં ફોટા નાના કરવામાં આવે છે. |
+| `Orders.clothPhotos` | Cloth photos | कपड़े की फ़ोटो | કપડાના ફોટા |
+| `Orders.designPhotos` | Design photos | डिज़ाइन की फ़ोटो | ડિઝાઇનના ફોટા |
+| `Orders.takePhoto` | Take photo | फ़ोटो खींचें | ફોટો પાડો |
+| `Orders.choosePhoto` | Choose photo | फ़ोटो चुनें | ફોટો પસંદ કરો |
+| `Orders.uploading` | Uploading… | अपलोड हो रहा है… | અપલોડ થઈ રહ્યું છે… |
+| `Orders.photoAlt` | Photo {n} | फ़ोटो {n} | ફોટો {n} |
+| `Orders.removePhoto` | Remove photo {n} | फ़ोटो {n} हटाएँ | ફોટો {n} કાઢો |
+| `Orders.voiceNote` | Voice note | वॉइस नोट | વોઇસ નોટ |
+| `Orders.record` | Record | रिकॉर्ड करें | રેકોર્ડ કરો |
+| `Orders.stop` | Stop | रोकें | બંધ કરો |
+| `Orders.recording` | Recording {seconds}s of {max}s | रिकॉर्डिंग {seconds} / {max} सेकंड | રેકોર્ડિંગ {seconds} / {max} સેકન્ડ |
+| `Orders.uploadVoice` | Upload audio file | ऑडियो फ़ाइल अपलोड करें | ઓડિયો ફાઇલ અપલોડ કરો |
+| `Orders.voiceNotSupported` | Recording is not available in this browser. Upload an audio file instead. | इस ब्राउज़र में रिकॉर्डिंग नहीं हो सकती। ऑडियो फ़ाइल अपलोड करें। | આ બ્રાઉઝરમાં રેકોર્ડિંગ થઈ શકતું નથી. ઓડિયો ફાઇલ અપલોડ કરો. |
+| `Orders.micDenied` | Microphone access was blocked. Allow it in the browser, or upload a file. | माइक्रोफ़ोन की अनुमति बंद है। ब्राउज़र में अनुमति दें, या फ़ाइल अपलोड करें। | માઇક્રોફોનની પરવાનગી બંધ છે. બ્રાઉઝરમાં પરવાનગી આપો, અથવા ફાઇલ અપલોડ કરો. |
+| `Orders.reRecord` | Remove and record again | हटाकर फिर से रिकॉर्ड करें | કાઢીને ફરી રેકોર્ડ કરો |
+| `Orders.designNotes` | Design notes | डिज़ाइन के नोट्स | ડિઝાઇનની નોંધ |
+| `Orders.dueDate` | Due date | डिलीवरी की तारीख | ડિલિવરીની તારીખ |
+| `Orders.inDays` | +{days} days | +{days} दिन | +{days} દિવસ |
+| `Orders.total` | Total (₹) | कुल (₹) | કુલ (₹) |
+| `Orders.advance` | Advance paid (₹) | एडवांस मिला (₹) | એડવાન્સ મળ્યું (₹) |
+| `Orders.method` | Paid by | कैसे दिया | કેવી રીતે આપ્યું |
+| `Orders.methods.cash` | Cash | नकद | રોકડ |
+| `Orders.methods.upi` | UPI | UPI | UPI |
+| `Orders.methods.card` | Card | कार्ड | કાર્ડ |
+| `Orders.methods.other` | Other | अन्य | અન્ય |
+| `Orders.createdBanner` | Order created. Send the link so the customer can confirm the design. | ऑर्डर बन गया। लिंक भेजें ताकि ग्राहक डिज़ाइन पक्का कर सके। | ઓર્ડર બની ગયો. લિંક મોકલો જેથી ગ્રાહક ડિઝાઇન પાકી કરી શકે. |
+| `Orders.edit` | Edit order | ऑर्डर बदलें | ઓર્ડર બદલો |
+| `Orders.designVersion` | Design version {version} | डिज़ाइन संस्करण {version} | ડિઝાઇન આવૃત્તિ {version} |
+| `Orders.confirmedAt` | The customer confirmed version {version} on {date}. | ग्राहक ने {date} को संस्करण {version} पक्का किया। | ગ્રાહકે {date} એ આવૃત્તિ {version} પાકી કરી. |
+| `Orders.changeRequestedAt` | The customer asked for a change on {date}: | ग्राहक ने {date} को बदलाव माँगा: | ગ્રાહકે {date} એ ફેરફાર માગ્યો: |
+| `Orders.waiting` | Waiting for the customer to confirm version {version}. | ग्राहक के संस्करण {version} पक्का करने का इंतज़ार है। | ગ્રાહક આવૃત્તિ {version} પાકી કરે તેની રાહ છે. |
+| `Orders.previousChange` | Earlier change request (version {version}): | पहले का बदलाव (संस्करण {version}): | પહેલાંનો ફેરફાર (આવૃત્તિ {version}): |
+| `Orders.workStartedWarning` | Work has started, but design version {version} is not confirmed. Send the link so the customer confirms again. | काम शुरू हो गया है, लेकिन डिज़ाइन संस्करण {version} पक्का नहीं है। लिंक भेजें ताकि ग्राहक फिर से पक्का करे। | કામ શરૂ થઈ ગયું છે, પણ ડિઝાઇન આવૃત્તિ {version} પાકી નથી. લિંક મોકલો જેથી ગ્રાહક ફરી પાકી કરે. |
+| `Orders.customerLink` | Customer link | ग्राहक का लिंक | ગ્રાહકની લિંક |
+| `Orders.money` | Money | पैसे | પૈસા |
+| `Orders.totalLabel` | Total | कुल | કુલ |
+| `Orders.paid` | Paid | मिला | મળ્યા |
+| `Orders.balance` | Balance | बाकी | બાકી |
+| `Orders.photos` | Photos | फ़ोटो | ફોટા |
+| `Orders.noPhotos` | No photos. | कोई फ़ोटो नहीं। | કોઈ ફોટો નથી. |
+| `Orders.photoAltTyped` | {type} photo {n} | {type} फ़ोटो {n} | {type} ફોટો {n} |
+| `Orders.cloth` | Cloth | कपड़ा | કપડું |
+| `Orders.design` | Design | डिज़ाइन | ડિઝાઇન |
+| `Orders.audioUnsupported` | Your browser cannot play this audio. | आपका ब्राउज़र यह ऑडियो नहीं चला सकता। | તમારું બ્રાઉઝર આ ઓડિયો વગાડી શકતું નથી. |
+| `Orders.noNotes` | No notes | कोई नोट नहीं | કોઈ નોંધ નથી |
+| `Orders.measurement` | Measurement | नाप | માપ |
+| `Orders.noMeasurementLinked` | No measurement linked. | कोई नाप जुड़ा नहीं है। | કોઈ માપ જોડાયેલું નથી. |
+| `Orders.timeline` | Timeline | समय-रेखा | સમયરેખા |
+| `Orders.copy` | Copy | कॉपी करें | કૉપિ કરો |
+| `Orders.copied` | Copied | कॉपी हो गया | કૉપિ થયું |
+| `Orders.whatsapp` | Send link on WhatsApp | WhatsApp पर लिंक भेजें | WhatsApp પર લિંક મોકલો |
+| `Orders.openLink` | Open link | लिंक खोलें | લિંક ખોલો |
+| `Orders.messageLanguage` | Message language | संदेश की भाषा | સંદેશની ભાષા |
+| `Orders.noPhoneHint` | No phone saved. WhatsApp will ask you to pick the contact. | कोई फ़ोन सेव नहीं है। WhatsApp आपसे संपर्क चुनने को कहेगा। | કોઈ ફોન સેવ નથી. WhatsApp તમને સંપર્ક પસંદ કરવાનું કહેશે. |
+| `Orders.editHint` | Changing the garment, measurement, notes or photos asks the customer to confirm the design again. | कपड़ा, नाप, नोट्स या फ़ोटो बदलने पर ग्राहक को डिज़ाइन फिर से पक्का करना होगा। | કપડું, માપ, નોંધ અથવા ફોટા બદલવાથી ગ્રાહકે ડિઝાઇન ફરી પાકી કરવી પડશે. |
+| `Orders.photosAndVoice` | Photos and voice note | फ़ोटो और वॉइस नोट | ફોટા અને વોઇસ નોટ |
+| `Orders.remove` | Remove | हटाएँ | કાઢો |
+| `Orders.garmentLabel` | Garment | कपड़ा | કપડું |
+| `Orders.errors.forbidden` | Only the shop owner can do this. | यह सिर्फ़ दुकान के मालिक कर सकते हैं। | આ ફક્ત દુકાનના માલિક કરી શકે છે. |
+| `Orders.errors.notFound` | This order or customer no longer exists. | यह ऑर्डर या ग्राहक अब मौजूद नहीं है। | આ ઓર્ડર અથવા ગ્રાહક હવે નથી. |
+| `Orders.errors.mediaInvalid` | A file could not be attached. Remove it and upload it again. | एक फ़ाइल जोड़ी नहीं जा सकी। उसे हटाकर फिर से अपलोड करें। | એક ફાઇલ જોડી ન શકાઈ. તેને કાઢીને ફરી અપલોડ કરો. |
+| `Orders.errors.mediaMissing` | A file did not finish uploading. Upload it again. | एक फ़ाइल पूरी अपलोड नहीं हुई। फिर से अपलोड करें। | એક ફાઇલ પૂરી અપલોડ ન થઈ. ફરી અપલોડ કરો. |
+| `Orders.errors.invalid` | Please check the details. | कृपया जानकारी जाँचें। | કૃપા કરીને વિગતો તપાસો. |
+| `Orders.errors.duplicate` | This order was already saved. Open the orders list. | यह ऑर्डर पहले ही सेव हो चुका है। ऑर्डर की सूची खोलें। | આ ઓર્ડર પહેલેથી સેવ થઈ ગયો છે. ઓર્ડરની યાદી ખોલો. |
+| `Orders.errors.generic` | Could not save. Please try again. | सेव नहीं हो सका। कृपया फिर से कोशिश करें। | સેવ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `OrderLink.fromShop` | From {shop} | {shop} की ओर से | {shop} તરફથી |
+| `OrderLink.invalidTitle` | This link is not available | यह लिंक उपलब्ध नहीं है | આ લિંક ઉપલબ્ધ નથી |
+| `OrderLink.invalidBody` | The link may be wrong or no longer active. Please contact the shop. | लिंक गलत हो सकता है या अब चालू नहीं है। कृपया दुकान से संपर्क करें। | લિંક ખોટી હોઈ શકે છે અથવા હવે ચાલુ નથી. કૃપા કરીને દુકાનનો સંપર્ક કરો. |
+| `OrderLink.loadError` | We could not load this page. Please try again. | यह पेज लोड नहीं हो सका। कृपया फिर से कोशिश करें। | આ પેજ લોડ ન થઈ શક્યું. કૃપા કરીને ફરી પ્રયાસ કરો. |
+| `OrderLink.dueDate` | Expected by {date} | {date} तक तैयार | {date} સુધીમાં તૈયાર |
+| `OrderLink.design` | Design | डिज़ाइन | ડિઝાઇન |
+| `OrderLink.version` | version {version} | संस्करण {version} | આવૃત્તિ {version} |
+| `OrderLink.photoAlt` | Design photo {n} | डिज़ाइन फ़ोटो {n} | ડિઝાઇન ફોટો {n} |
+| `OrderLink.notes` | Notes from the shop | दुकान के नोट्स | દુકાનની નોંધ |
+| `OrderLink.confirmPrompt` | Does this design look right? | क्या यह डिज़ाइन ठीक है? | શું આ ડિઝાઇન બરાબર છે? |
+| `OrderLink.confirm` | Confirm design | डिज़ाइन पक्का करें | ડિઝાઇન પાકી કરો |
+| `OrderLink.requestChange` | Request a change | बदलाव माँगें | ફેરફાર માગો |
+| `OrderLink.changeNote` | What should change? | क्या बदलना है? | શું બદલવું છે? |
+| `OrderLink.send` | Send | भेजें | મોકલો |
+| `OrderLink.sending` | Sending… | भेजा जा रहा है… | મોકલી રહ્યા છીએ… |
+| `OrderLink.back` | Back | वापस | પાછા |
+| `OrderLink.confirmedAt` | You confirmed this design on {date}. | आपने {date} को यह डिज़ाइन पक्का किया। | તમે {date} એ આ ડિઝાઇન પાકી કરી. |
+| `OrderLink.changeRequestedAt` | You asked for a change on {date}. The shop will update the design. | आपने {date} को बदलाव माँगा। दुकान डिज़ाइन बदलेगी। | તમે {date} એ ફેરફાર માગ્યો. દુકાન ડિઝાઇન બદલશે. |
+| `OrderLink.newVersion` | The shop updated the design. Please check it and confirm again. | दुकान ने डिज़ाइन बदला है। कृपया देखें और फिर से पक्का करें। | દુકાને ડિઝાઇન બદલી છે. કૃપા કરીને જુઓ અને ફરી પાકી કરો. |
+| `OrderLink.timeline` | Progress | प्रगति | પ્રગતિ |
+| `OrderLink.errors.designChanged` | The design changed while you were looking. The page has been updated; please check again. | आप देख रहे थे तभी डिज़ाइन बदल गया। पेज अपडेट हो गया है; कृपया फिर से देखें। | તમે જોતા હતા ત્યારે ડિઝાઇન બદલાઈ ગઈ. પેજ અપડેટ થયું છે; કૃપા કરીને ફરી જુઓ. |
+| `OrderLink.errors.alreadyAnswered` | This design already has a response. | इस डिज़ाइन का जवाब पहले ही दिया जा चुका है। | આ ડિઝાઇનનો જવાબ પહેલેથી અપાઈ ગયો છે. |
+| `OrderLink.errors.invalidLink` | This link is not available. Please contact the shop. | यह लिंक उपलब्ध नहीं है। कृपया दुकान से संपर्क करें। | આ લિંક ઉપલબ્ધ નથી. કૃપા કરીને દુકાનનો સંપર્ક કરો. |
+| `OrderLink.errors.limited` | Too many attempts. Please wait a few minutes and try again. | बहुत ज़्यादा कोशिशें। कुछ मिनट रुककर फिर से कोशिश करें। | બહુ વધારે પ્રયાસ. થોડી મિનિટ રાહ જોઈને ફરી પ્રયાસ કરો. |
+| `OrderLink.errors.generic` | Could not send. Please try again. | भेजा नहीं जा सका। कृपया फिर से कोशिश करें। | મોકલી ન શકાયું. કૃપા કરીને ફરી પ્રયાસ કરો. |
 | `LOCALE_LABELS` (src/i18n/routing.ts) | English | ?????? | ??????? |
